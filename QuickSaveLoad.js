@@ -1,5 +1,5 @@
 //=============================================================================
-// QuickSaveLoad.js  v1.5.0
+// QuickSaveLoad.js  v1.6.0
 //=============================================================================
 /*:
  * @target MV MZ
@@ -42,8 +42,8 @@
  * @min 0.2
  * @max 1
  * @decimals 2
- * @desc 地图底图不透明度的初始值，0.2~1，越小越透明（只影响背景地图，标记和文字不变）。默认 0.65。游戏里用 [ ] 键、Shift+滚轮或 +/- 按钮调过之后，以调过的为准（会记住）。
- * @default 0.65
+ * @desc 地图底图不透明度的初始值，0.2~1，默认 1（完全不透明，只影响背景网格和不可通行底色）。游戏里仍可用 [ ] 键或 Shift+滚轮临时调节（会记住）。
+ * @default 1
  *
  * @param AllowSaveInBattle
  * @text 战斗中允许存档
@@ -74,25 +74,14 @@
  *   F10 直接打开物品界面（地图上）
  *   F11 一键胜利（只在战斗中有效，走正常胜利流程：胜利音乐、经验/金钱/掉落、
  *       事件里的「胜利」分支）
- *   M   开/关地图叠加层（只在地图上）：在画面左上角显示当前整张地图的
- *       缩略图（底图可调透明度），并标出玩家和各类事件，不影响继续操作游戏。
- *       标记颜色：绿色圆点=玩家；蓝色方块=普通事件；紫色方块=传送点（任意一页有
- *       「场所移动」指令）；橙色=可能的隐藏路径（橙色方块=事件让玩家穿墙且没关；
- *       橙色圆点=「薄墙」：一格看得见的障碍，一侧是你能走到的区域，另一侧是走不过去的
- *       一小片空地，且本图没有传送事件通到那里）。
- *       方块实心=当前出现，空心=当前未出现（页面条件不满足或被擦除）。
- *       点击标记查看详情：类别、名字、ID、坐标、触发方式、当前第几页/共几页、每页出现
- *       条件是否满足、传送目的地。同一处有多个标记时再点一次切换，点空白处关闭详情。
- *       叠加层上的点击不会传给游戏。进入战斗/菜单时自动隐藏，回到地图后继续显示。
- *   [ ] 地图开着时调透明度：[ 更透明，] 更不透明（每次 0.05，范围 0.2~1）。
- *       只有背景地图变透明，玩家/事件标记、标题栏、图例、详情框始终完全不透明。
- *       也可以 Shift+滚轮，或点第二行右边“透明”后面的 － / ＋；点中间的百分数恢复默认。
- *       调好的值会记住，下次打开游戏还是这个值。
- *   移动：按住标题栏拖动整个地图窗口；位置会记住，超出画面会自动夹回可见范围。
- *   缩放：鼠标在地图上滚轮（以鼠标位置为中心，向上放大、向下缩小），
- *       或点第一行的 － / ＋；点中间的百分数把缩放恢复成 100%。
- *       放大后在地图内容上按住左键拖动可以平移；点“复位”恢复缩放和窗口位置。
- *       点击标记看详情在缩放和平移后仍然有效（点的是屏幕上看到的那个标记）。
+ *   M   开/关 MTool 风格地图叠加层（只在地图上）：在画面左上角显示半透明网格地图，
+ *       深藏青色=无法通行及单向/薄墙边线，绿色方块=你（玩家），浅灰圆标(带事件ID)=事件，
+ *       橙色方块=可能的隐藏路径，紫圈浅灰圆标(带事件ID)=传送点。
+ *       左下角显示 Pos: X,Y 坐标与「传送点列表」按钮（点击可列出并定位本图所有传送点）；
+ *       右下角显示图例与格子「大小」滑块（6px~36px，默认 16px，也会记住）。
+ *       鼠标悬停高亮白框；点击事件圆标查看详情；地图超出画面时可按住拖动平移；
+ *       滚轮调整格子大小，[ ] 键或 Shift+滚轮调整网格底色透明度。
+ *       叠加层空白区域点击穿透到游戏，控件区域拦截点击。进入战斗/菜单自动隐藏。
  *
  * 参数 MapOpacity 只是透明度的初始值（0.2~1）。
  *
@@ -139,7 +128,7 @@
         itemKey: parseKey(params['ItemKey'], 'F10'),
         victoryKey: parseKey(params['VictoryKey'], 'F11'),
         mapKey: parseKey(params['MapKey'], 'M'),
-        mapOpacity: parseOpacity(params['MapOpacity'], 0.65),
+        mapOpacity: parseOpacity(params['MapOpacity'], 1),
         saveInBattle: toBool(params['AllowSaveInBattle'], false),
         loadOnTitle: toBool(params['AllowLoadOnTitle'], true),
         toast: toBool(params['ShowToast'], true)
@@ -162,7 +151,7 @@
     }
 
     var QSL = window.QuickSaveLoad = {
-        version: '1.5.0', config: cfg, forcing: false, forcingMenu: false,
+        version: '1.6.0', config: cfg, forcing: false, forcingMenu: false,
         opened: null, openedBy: null, pending: false
     };
 
@@ -461,36 +450,40 @@
     };
 
     //-------------------------------------------------------------------------
-    // 地图叠加层（按 MapKey 开关）：显示当前地图缩略图和事件标记（可拖动、缩放，底图透明度可调）
-    // 用 DOM canvas 盖在游戏画面上，不属于任何场景，MV / MZ 通用。
+    // 地图叠加层（MTool 风格，按 MapKey 开关）
+    // 网格 + 不可通行方块 + 单向/薄墙边线 + 玩家绿块 + 事件圆标(带ID) + 传送点紫圈 + 底部图例/滑块
+    // 用 DOM 覆盖在游戏画面上，空白区域点击穿透，MV / MZ 通用。
     //-------------------------------------------------------------------------
     var MAPV = {
-        on: false, shown: false, root: null, canvas: null, ctx: null, info: null,
+        on: false, shown: false, root: null, win: null, dragBar: null, hdrTitle: null, canvas: null, ctx: null, info: null,
+        bl: null, posEl: null, tpBtn: null, tpPanel: null, bar: null, slider: null, sizeEl: null,
         base: null, frame: 0, dirty: true, sel: null, selIds: '', selIdx: 0,
         lay: null, layKey: '', infoText: '', downIn: false, events: [],
-        ox: 0, oy: 0, cur: null, drag: null, suppress: false, centerPlayer: true
+        ox: 0, oy: 0, winPos: null, winCur: { x: 8, y: 8 }, drag: null, suppress: false, centerPlayer: true,
+        hover: null, tpOpen: false, tpSig: '', lastPosText: '', lastTitle: ''
     };
-    var OPACITY_KEY = 'QuickSaveLoad.mapOpacity';
-    var POS_KEY = 'QuickSaveLoad.mapPos';
-    var ZOOM_KEY = 'QuickSaveLoad.mapZoom';
-    var ZMIN = 0.25, ZMAX = 16, ZSTEP = 1.25;
+    var OPACITY_KEY = 'QuickSaveLoad.mapOpacity_v2';
+    var SIZE_KEY = 'QuickSaveLoad.mapTileSize';
+    var WINPOS_KEY = 'QuickSaveLoad.mapWinPos';
+    var SMIN = 6, SMAX = 36, SDEF = 16, BAR_H = 22;
+
     function loadOpacity() {
         try {
             var v = window.localStorage.getItem(OPACITY_KEY);
-            if (v !== null && v !== '') return parseOpacity(v, cfg.mapOpacity);
-        } catch (e) { /* ignore */ }
-        return cfg.mapOpacity;
-    }
-    function loadZoom() {
-        try {
-            var z = parseFloat(window.localStorage.getItem(ZOOM_KEY));
-            if (isFinite(z)) return Math.max(ZMIN, Math.min(ZMAX, z));
+            if (v !== null && v !== '') return parseOpacity(v, 1);
         } catch (e) { /* ignore */ }
         return 1;
     }
-    function loadPos() {
+    function loadTileSize() {
         try {
-            var o = JSON.parse(window.localStorage.getItem(POS_KEY));
+            var v = parseInt(window.localStorage.getItem(SIZE_KEY), 10);
+            if (isFinite(v)) return Math.max(SMIN, Math.min(SMAX, v));
+        } catch (e) { /* ignore */ }
+        return SDEF;
+    }
+    function loadWinPos() {
+        try {
+            var o = JSON.parse(window.localStorage.getItem(WINPOS_KEY));
             if (o && isFinite(o.x) && isFinite(o.y)) return { x: +o.x, y: +o.y };
         } catch (e) { /* ignore */ }
         return null;
@@ -501,10 +494,28 @@
         } catch (e) { /* ignore */ }
     }
     MAPV.opacity = loadOpacity();
-    MAPV.zoom = loadZoom();      // 相对于默认大小（“适合画面”）的倍数，1 = 100%
-    MAPV.pos = loadPos();        // 窗口左上角相对游戏画面左上角的像素位置；null = 默认位置
-    var TILE_PX = 48;   // 默认图块边长（MV 固定 48；MZ 可能不同，实际用 $gameMap.tileWidth()）
-    var COLOR_PASS = '#46586b', COLOR_BLOCK = '#232b34', COLOR_BORDER = 'rgba(255,255,255,0.55)';
+    MAPV.tileSize = loadTileSize();
+    MAPV.winPos = loadWinPos();
+
+    // MTool 风格不透明高对比度配色
+    var COL_BG_TINT = '#0d5c78';
+    var COL_GRID    = 'rgba(215, 245, 255, 0.34)';
+    var COL_BLOCK   = '#0a162e';
+    var COL_WALL    = '#0a162e';
+    var COL_PLAYER  = '#18d434';
+    var COL_HID     = '#ff8c00';
+    var COL_EV_BG   = '#f1f5f9';
+    var COL_EV_TXT  = '#0f172a';
+    var COL_TP_RING = '#a855f7';
+
+    function mapTitle() {
+        var id = $gameMap.mapId(), n = '';
+        try {
+            if (typeof $dataMapInfos !== 'undefined' && $dataMapInfos && $dataMapInfos[id]) n = $dataMapInfos[id].name || '';
+        } catch (e) { n = ''; }
+        try { if ($gameMap.displayName && $gameMap.displayName()) n = $gameMap.displayName(); } catch (e2) { /* ignore */ }
+        return '地图 ' + id + (n ? ' ' + n : '');
+    }
 
     function gameCanvasRect() {
         var c = (typeof Graphics !== 'undefined' && Graphics && Graphics._canvas) || null;
@@ -518,7 +529,6 @@
     function mapSceneActive() {
         var scene = SceneManager._scene;
         if (!scene || !sceneIs(scene, Scene_Map)) return false;
-        // 场景还没 start（地图数据/图块还在加载、正在传送）时不画
         if (SceneManager.isCurrentSceneStarted) { if (!SceneManager.isCurrentSceneStarted()) return false; }
         else if (scene.isStarted && !scene.isStarted()) return false;
         if (!inGame()) return false;
@@ -533,18 +543,37 @@
         var r = MAPV.canvas.getBoundingClientRect();
         return { x: e.clientX - r.left, y: e.clientY - r.top };
     }
-    function hitBtn(p) {
-        var B = MAPV.btn, L = MAPV.lay;
-        if (!B || !L || p.y >= L.headH) return null;
-        for (var k in B) {
-            var bx = B[k];
-            if (bx && p.x >= bx[0] && p.x <= bx[0] + bx[2] && p.y >= bx[1] && p.y <= bx[1] + bx[3]) return k;
-        }
-        return null;
+
+    function bindUiBlocker(el) {
+        ['mousedown', 'pointerdown', 'touchstart', 'touchmove', 'touchend', 'touchcancel',
+         'wheel', 'contextmenu', 'dblclick'].forEach(function(n) { el.addEventListener(n, stopEv, false); });
+        el.addEventListener('mousedown', function(e) { MAPV.downIn = true; stopEv(e); }, false);
+        el.addEventListener('mouseup', function(e) {
+            if (MAPV.downIn) { MAPV.downIn = false; stopEv(e); }
+        }, false);
+        el.addEventListener('pointerup', function(e) { stopEv(e); }, false);
     }
-    function inView(p) {
-        var L = MAPV.lay;
-        return !!L && p.x >= L.vx && p.x <= L.vx + L.vw && p.y >= L.vy && p.y <= L.vy + L.vh;
+
+    function makeLegendSquare(color, text) {
+        var wrap = document.createElement('span');
+        wrap.style.cssText = 'display:inline-flex;align-items:center;gap:5px;white-space:nowrap;';
+        var sw = document.createElement('span');
+        sw.style.cssText = 'display:inline-block;width:13px;height:13px;background:' + color + ';border-radius:2px;flex-shrink:0;';
+        var lb = document.createElement('span');
+        lb.textContent = text;
+        wrap.appendChild(sw); wrap.appendChild(lb);
+        return wrap;
+    }
+    function makeLegendCircle(bg, ring, text) {
+        var wrap = document.createElement('span');
+        wrap.style.cssText = 'display:inline-flex;align-items:center;gap:5px;white-space:nowrap;';
+        var sw = document.createElement('span');
+        sw.style.cssText = 'display:inline-block;width:13px;height:13px;border-radius:50%;box-sizing:border-box;flex-shrink:0;background:' + bg + ';' +
+            (ring ? 'border:2px solid ' + ring + ';' : '');
+        var lb = document.createElement('span');
+        lb.textContent = text;
+        wrap.appendChild(sw); wrap.appendChild(lb);
+        return wrap;
     }
 
     function ensureMapDom() {
@@ -552,66 +581,193 @@
         if (!document.body) return false;
         var root = document.createElement('div');
         root.id = 'qsl-map-root';
-        // 注意：根节点不设 opacity。透明度只作用在画布里的底图上，标记和文字始终不透明。
-        root.style.cssText = 'position:fixed;left:0;top:0;z-index:99990;pointer-events:none;display:none;';
+        // 根节点铺满游戏画面且 pointer-events:none，保证画面空白处点击正常传给游戏
+        root.style.cssText = 'position:fixed;left:0;top:0;z-index:99990;pointer-events:none;display:none;' +
+            'font-family:"Microsoft YaHei","PingFang SC",sans-serif;user-select:none;';
+
+        // 可拖动的地图窗口容器（纯色不透明，带醒目边框和阴影）
+        var win = document.createElement('div');
+        win.id = 'qsl-map-win';
+        win.style.cssText = 'position:absolute;left:8px;top:8px;pointer-events:auto;border:1.5px solid rgba(155,228,255,0.85);' +
+            'border-radius:5px;box-shadow:0 4px 18px rgba(0,0,0,0.58);overflow:hidden;background:#0d5c78;';
+
+        // 顶部精简拖动栏
+        var dragBar = document.createElement('div');
+        dragBar.id = 'qsl-map-dragbar';
+        dragBar.title = '按住拖动移动地图位置';
+        dragBar.style.cssText = 'height:' + BAR_H + 'px;line-height:' + BAR_H + 'px;padding:0 6px;display:flex;align-items:center;' +
+            'justify-content:space-between;gap:8px;background:#083b4f;color:#e6f6fc;font-size:11px;cursor:move;' +
+            'border-bottom:1px solid rgba(155,228,255,0.4);box-sizing:border-box;';
+        var hdrTitle = document.createElement('span');
+        hdrTitle.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:bold;';
+        hdrTitle.textContent = '⠿ 拖动地图';
+        var resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.textContent = '复位';
+        resetBtn.title = '重置地图位置到左上角';
+        resetBtn.style.cssText = 'cursor:pointer;padding:1px 6px;font-size:10px;line-height:1.3;color:#e6f6fc;' +
+            'background:#1a617d;border:1px solid rgba(255,255,255,0.5);border-radius:3px;' +
+            'font-family:inherit;flex-shrink:0;';
+        dragBar.appendChild(hdrTitle);
+        dragBar.appendChild(resetBtn);
+
         var cv = document.createElement('canvas');
         cv.id = 'qsl-map-canvas';
-        cv.style.cssText = 'display:block;pointer-events:auto;cursor:grab;';
+        cv.style.cssText = 'display:block;pointer-events:auto;cursor:default;background:#0d5c78;';
+
+        win.appendChild(dragBar);
+        win.appendChild(cv);
+
+        // 左下角：Pos 坐标 + 传送点列表按钮
+        var bl = document.createElement('div');
+        bl.id = 'qsl-map-bl';
+        bl.style.cssText = 'position:absolute;left:6px;bottom:6px;display:flex;flex-direction:column;align-items:flex-start;gap:4px;pointer-events:none;';
+        var posEl = document.createElement('div');
+        posEl.id = 'qsl-map-pos';
+        posEl.style.cssText = 'color:#f0f7fa;font-size:13px;line-height:1.2;text-shadow:0 1px 3px rgba(0,0,0,0.9);padding-left:2px;font-weight:bold;';
+        posEl.textContent = 'Pos: 0,0';
+        var tpBtn = document.createElement('button');
+        tpBtn.id = 'qsl-map-tpbtn';
+        tpBtn.type = 'button';
+        tpBtn.textContent = '传送点列表';
+        tpBtn.style.cssText = 'pointer-events:auto;cursor:pointer;padding:3px 12px;font-size:12px;line-height:1.4;' +
+            'color:#1f2937;background:#e5ecf0;border:1px solid rgba(15,45,60,0.5);border-radius:4px;' +
+            'font-family:inherit;box-shadow:0 1px 3px rgba(0,0,0,0.38);';
+        bl.appendChild(posEl);
+        bl.appendChild(tpBtn);
+
+        // 传送点列表弹窗
+        var tpPanel = document.createElement('div');
+        tpPanel.id = 'qsl-map-tplist';
+        tpPanel.style.cssText = 'display:none;pointer-events:auto;position:absolute;left:6px;bottom:56px;min-width:220px;max-width:340px;max-height:280px;' +
+            'overflow-y:auto;background:#0c3b4d;color:#f1f5f9;border:1px solid rgba(155,228,255,0.45);border-radius:6px;' +
+            'padding:6px 0;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,0.52);';
+
+        // 事件详情浮框
         var info = document.createElement('div');
         info.id = 'qsl-map-info';
-        info.style.cssText = 'display:none;pointer-events:auto;position:absolute;left:0;top:100%;margin-top:3px;padding:5px 8px;' +
-            'background:rgba(0,0,0,0.8);color:#fff;white-space:pre-wrap;word-break:break-all;' +
-            'border-radius:4px;line-height:1.4;box-sizing:border-box;' +
-            'font-family:"Microsoft YaHei","PingFang SC",sans-serif;';
-        root.appendChild(cv);
+        info.style.cssText = 'display:none;pointer-events:auto;position:absolute;left:6px;top:6px;max-width:340px;padding:7px 10px;' +
+            'background:#0a2838;color:#fff;white-space:pre-wrap;word-break:break-all;' +
+            'border:1px solid rgba(155,228,255,0.5);border-radius:6px;line-height:1.45;font-size:12px;' +
+            'box-shadow:0 3px 12px rgba(0,0,0,0.55);';
+
+        // 右下角：图例 + 大小滑块条
+        var bar = document.createElement('div');
+        bar.id = 'qsl-map-bar';
+        bar.style.cssText = 'position:absolute;right:6px;bottom:6px;pointer-events:auto;display:flex;align-items:center;gap:12px;' +
+            'padding:5px 12px;background:#0c4358;color:#f1f5f9;border:1px solid rgba(155,228,255,0.4);' +
+            'border-radius:6px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,0.45);flex-wrap:wrap;justify-content:flex-end;';
+        bar.appendChild(makeLegendSquare(COL_BLOCK, '无法通行'));
+        bar.appendChild(makeLegendSquare(COL_PLAYER, '你'));
+        bar.appendChild(makeLegendCircle(COL_EV_BG, '', '事件'));
+        bar.appendChild(makeLegendSquare(COL_HID, '可能的隐藏路径'));
+        bar.appendChild(makeLegendCircle(COL_EV_BG, COL_TP_RING, '传送点'));
+
+        var sizeWrap = document.createElement('span');
+        sizeWrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;white-space:nowrap;margin-left:4px;';
+        var sizeLabel = document.createElement('span');
+        sizeLabel.textContent = '大小:';
+        var slider = document.createElement('input');
+        slider.type = 'range';
+        slider.min = String(SMIN);
+        slider.max = String(SMAX);
+        slider.step = '1';
+        slider.value = String(MAPV.tileSize);
+        slider.style.cssText = 'width:82px;height:14px;cursor:pointer;accent-color:#1d8cf8;margin:0;';
+        var sizeEl = document.createElement('span');
+        sizeEl.style.cssText = 'min-width:30px;text-align:right;';
+        sizeEl.textContent = MAPV.tileSize + 'px';
+        sizeWrap.appendChild(sizeLabel);
+        sizeWrap.appendChild(slider);
+        sizeWrap.appendChild(sizeEl);
+        bar.appendChild(sizeWrap);
+
+        root.appendChild(win);
         root.appendChild(info);
-        // 点在叠加层上的操作不要传给游戏（游戏的鼠标/触摸监听挂在 document 上）
-        ['mousedown', 'pointerdown', 'touchstart', 'touchmove', 'touchend', 'touchcancel',
-         'wheel', 'contextmenu', 'dblclick'].forEach(function(n) { root.addEventListener(n, stopEv, false); });
-        root.addEventListener('mousedown', function(e) { MAPV.downIn = true; stopEv(e); }, false);
-        root.addEventListener('mouseup', function(e) {
-            // 只吃掉“在叠加层上按下、又在叠加层上松开”的那一次，避免游戏里按键状态卡住
-            if (MAPV.downIn) { MAPV.downIn = false; stopEv(e); }
-        }, false);
-        root.addEventListener('pointerup', function(e) { stopEv(e); }, false);
+        root.appendChild(tpPanel);
+        root.appendChild(bl);
+        root.appendChild(bar);
+
+        // 交互元素阻止事件穿透到游戏
+        [win, tpBtn, tpPanel, info, bar].forEach(bindUiBlocker);
         window.addEventListener('mouseup', function() { MAPV.downIn = false; }, false);
+
+        slider.addEventListener('input', function() {
+            setTileSize(parseInt(slider.value, 10), true);
+        }, false);
+        tpBtn.addEventListener('click', function() {
+            MAPV.tpOpen = !MAPV.tpOpen;
+            MAPV.tpPanel.style.display = MAPV.tpOpen ? 'block' : 'none';
+            if (MAPV.tpOpen) refreshTpList(true);
+        }, false);
+        resetBtn.addEventListener('mousedown', stopEv, false);
+        resetBtn.addEventListener('click', function(e) {
+            stopEv(e);
+            MAPV.winPos = null;
+            saveItem(WINPOS_KEY, null);
+            var rect = gameCanvasRect();
+            if (rect && MAPV.lay) placeWin(rect);
+            placeInfo();
+        }, false);
+
+        // 拖动顶部标题条移动整个地图窗口
+        dragBar.addEventListener('mousedown', function(e) {
+            if (e.button !== 0 || e.target === resetBtn) return;
+            MAPV.drag = { mode: 'win', px: MAPV.winCur.x, py: MAPV.winCur.y, sx: e.clientX, sy: e.clientY, moved: false };
+            if (e.preventDefault) e.preventDefault();
+        }, false);
+
         cv.addEventListener('click', onMapClick, false);
         cv.addEventListener('wheel', function(e) {
             var d = e.deltaY || e.deltaX;
             if (d) {
                 if (e.shiftKey) {
-                    // Shift+滚轮：调透明度（向上更不透明，向下更透明）
                     setMapOpacity(MAPV.opacity + (d < 0 ? 0.05 : -0.05), true);
                 } else {
-                    // 滚轮：以鼠标位置为中心缩放（向上放大，向下缩小）
-                    var p = localXY(e);
-                    zoomBy(Math.pow(1.0018, -Math.max(-300, Math.min(300, d))), p.x, p.y);
+                    var step = d < 0 ? 1 : -1;
+                    setTileSize(MAPV.tileSize + step, true);
                 }
             }
             if (e.preventDefault) e.preventDefault();
         }, false);
-        // 拖动：按住标题栏拖整个窗口；按住地图内容拖动平移（放大后查看）
         cv.addEventListener('mousedown', function(e) {
             if (e.button !== 0 || !MAPV.lay) return;
-            var p = localXY(e), L = MAPV.lay, d = null;
-            if (p.y < L.headH) {
-                if (!hitBtn(p)) d = { mode: 'win', px: MAPV.cur ? MAPV.cur.x : 0, py: MAPV.cur ? MAPV.cur.y : 0 };
-            } else if (inView(p)) {
-                d = { mode: 'pan', px: MAPV.ox, py: MAPV.oy };
-            }
-            if (d) { d.sx = e.clientX; d.sy = e.clientY; d.moved = false; MAPV.drag = d; }
+            var canPan = MAPV.lay.mw > MAPV.lay.vw + 1 || MAPV.lay.mh > MAPV.lay.vh + 1;
+            // 地图未超出窗口时，按住地图本身也可以直接拖动移动窗口；超出窗口时拖动平移内容
+            MAPV.drag = canPan
+                ? { mode: 'pan', px: MAPV.ox, py: MAPV.oy, sx: e.clientX, sy: e.clientY, moved: false }
+                : { mode: 'win', px: MAPV.winCur.x, py: MAPV.winCur.y, sx: e.clientX, sy: e.clientY, moved: false };
             if (e.preventDefault) e.preventDefault();
         }, false);
         cv.addEventListener('mousemove', function(e) {
-            if (MAPV.drag) return;
-            var p = localXY(e);
-            cv.style.cursor = p.y < MAPV.lay.headH ? (hitBtn(p) ? 'pointer' : 'move') : 'grab';
+            if (MAPV.drag || !MAPV.lay || !MAPV.base) return;
+            var p = localXY(e), L = MAPV.lay;
+            var tx = Math.floor((p.x - L.mx) / L.s);
+            var ty = Math.floor((p.y - L.my) / L.s);
+            if (tx >= 0 && ty >= 0 && tx < MAPV.base.w && ty < MAPV.base.h) {
+                if (!MAPV.hover || MAPV.hover.x !== tx || MAPV.hover.y !== ty) {
+                    MAPV.hover = { x: tx, y: ty };
+                    MAPV.dirty = true;
+                }
+            } else if (MAPV.hover) {
+                MAPV.hover = null;
+                MAPV.dirty = true;
+            }
+            var canPan = L.mw > L.vw + 1 || L.mh > L.vh + 1;
+            cv.style.cursor = canPan ? 'grab' : 'move';
+        }, false);
+        cv.addEventListener('mouseleave', function() {
+            if (MAPV.hover) { MAPV.hover = null; MAPV.dirty = true; }
         }, false);
         window.addEventListener('mousemove', onDragMove, true);
         window.addEventListener('mouseup', onDragEnd, true);
         info.addEventListener('click', function() { selectEvent(null); }, false);
+
         document.body.appendChild(root);
-        MAPV.root = root; MAPV.canvas = cv; MAPV.ctx = cv.getContext('2d'); MAPV.info = info;
+        MAPV.root = root; MAPV.win = win; MAPV.dragBar = dragBar; MAPV.hdrTitle = hdrTitle;
+        MAPV.canvas = cv; MAPV.ctx = cv.getContext('2d'); MAPV.info = info;
+        MAPV.bl = bl; MAPV.posEl = posEl; MAPV.tpBtn = tpBtn; MAPV.tpPanel = tpPanel;
+        MAPV.bar = bar; MAPV.slider = slider; MAPV.sizeEl = sizeEl;
         return !!MAPV.ctx;
     }
 
@@ -621,14 +777,15 @@
         var dx = e.clientX - d.sx, dy = e.clientY - d.sy;
         if (!d.moved && dx * dx + dy * dy < 16) return;
         d.moved = true;
-        if (d.mode === 'pan') {
-            setOffset(d.px + dx, d.py + dy);
-            MAPV.canvas.style.cursor = 'grabbing';
-        } else {
-            MAPV.pos = { x: d.px + dx, y: d.py + dy };
+        if (d.mode === 'win') {
+            MAPV.winPos = { x: d.px + dx, y: d.py + dy };
             var rect = gameCanvasRect();
-            if (rect && MAPV.lay) placeRoot(rect);
-            MAPV.canvas.style.cursor = 'move';
+            if (rect && MAPV.lay) placeWin(rect);
+            placeInfo();
+            if (MAPV.canvas) MAPV.canvas.style.cursor = 'move';
+        } else {
+            setOffset(d.px + dx, d.py + dy);
+            if (MAPV.canvas) MAPV.canvas.style.cursor = 'grabbing';
         }
     }
 
@@ -637,193 +794,49 @@
         if (!d) return;
         MAPV.drag = null;
         if (d.moved) {
-            MAPV.suppress = true;                      // 拖动结束时随后的 click 不当作点击标记
+            MAPV.suppress = true;
             setTimeout(function() { MAPV.suppress = false; }, 80);
-            if (d.mode === 'win') { if (MAPV.cur) MAPV.pos = { x: MAPV.cur.x, y: MAPV.cur.y }; savePos(); }
-        }
-        if (MAPV.canvas) MAPV.canvas.style.cursor = d.mode === 'win' ? 'move' : 'grab';
-    }
-
-    //---- 底图 ----------------------------------------------------------------
-    function bmDrawable(bm) {
-        if (!bm) return null;
-        try {
-            var im = bm._image;
-            if (im && (im.naturalWidth || im.width) && im.complete !== false) return im;
-            var c = bm.canvas || bm._canvas;
-            if (c && c.width > 1 && c.height > 1) return c;
-        } catch (e) { /* ignore */ }
-        return null;
-    }
-    function srcW(s) { return s.naturalWidth || s.width; }
-    function srcH(s) { return s.naturalHeight || s.height; }
-
-    function startBase(key) {
-        var b = { key: key, w: $gameMap.width(), h: $gameMap.height(), phase: 'wait', row: 0, tw: TILE_PX, th: TILE_PX,
-                  t0: Date.now(), bitmaps: [], sources: [], flags: [], data: $dataMap.data };
-        try {
-            if ($gameMap.tileWidth) b.tw = $gameMap.tileWidth() || TILE_PX;
-            if ($gameMap.tileHeight) b.th = $gameMap.tileHeight() || TILE_PX;
-            var ts = $gameMap.tileset ? $gameMap.tileset() : null;
-            var names = (ts && ts.tilesetNames) || [];
-            b.flags = (ts && ts.flags) || [];
-            for (var i = 0; i < 9; i++) {
-                b.bitmaps[i] = null;
-                if (names[i]) {
-                    try { b.bitmaps[i] = ImageManager.loadTileset(names[i]); } catch (e1) { b.bitmaps[i] = null; }
-                }
+            if (d.mode === 'win') {
+                MAPV.winPos = { x: MAPV.winCur.x, y: MAPV.winCur.y };
+                saveItem(WINPOS_KEY, JSON.stringify({ x: Math.round(MAPV.winPos.x), y: Math.round(MAPV.winPos.y) }));
             }
-        } catch (e) { console.warn('[QuickSaveLoad] 读取图块集失败', e); }
-        var rt = Math.floor(Math.min(b.tw, Math.sqrt(16000000 / Math.max(1, b.w * b.h)), 4096 / Math.max(b.w, b.h)));
-        b.rt = Math.max(4, rt);
-        b.canvas = document.createElement('canvas');
-        b.canvas.width = b.w * b.rt; b.canvas.height = b.h * b.rt;
-        b.ctx = b.canvas.getContext('2d');
-        b.pass = new Uint8Array(b.w * b.h);
-        // 先画“底色格子”：可通行 / 不可通行，图块加载完再逐行覆盖
-        for (var y = 0; y < b.h; y++) {
-            for (var x = 0; x < b.w; x++) {
-                var p = true;
-                try { p = !!$gameMap.checkPassage(x, y, 0x0f); } catch (e2) { p = true; }
-                b.pass[y * b.w + x] = p ? 1 : 0;
-                b.ctx.fillStyle = p ? COLOR_PASS : COLOR_BLOCK;
-                b.ctx.fillRect(x * b.rt, y * b.rt, b.rt, b.rt);
+        }
+        if (MAPV.canvas && MAPV.lay) {
+            MAPV.canvas.style.cursor = (MAPV.lay.mw > MAPV.lay.vw + 1 || MAPV.lay.mh > MAPV.lay.vh + 1) ? 'grab' : 'move';
+        }
+    }
+
+    //---- 地图数据初始化 ------------------------------------------------------
+    function startBase(key) {
+        var w = $gameMap.width(), h = $gameMap.height(), n = w * h;
+        var b = { key: key, w: w, h: h, data: $dataMap.data, passMask: new Uint8Array(n), an: {}, hidCells: [], stats: { pockets: 0, skipped: 0 } };
+        // bit0=下(2), bit1=左(4), bit2=右(6), bit3=上(8)
+        var DIRS = [2, 4, 6, 8];
+        for (var y = 0; y < h; y++) {
+            for (var x = 0; x < w; x++) {
+                var m = 0;
+                for (var k = 0; k < 4; k++) {
+                    var ok = false;
+                    try { ok = !!$gameMap.isPassable(x, y, DIRS[k]); } catch (e) { ok = false; }
+                    if (ok) m |= (1 << k);
+                }
+                b.passMask[y * w + x] = m;
             }
         }
         try { analyzeMap(b); } catch (e3) { console.warn('[QuickSaveLoad] 地图分析失败', e3); b.an = b.an || {}; b.hidCells = []; }
         MAPV.base = b;
         MAPV.dirty = true;
         MAPV.layKey = '';
-        MAPV.centerPlayer = true;   // 换图/首次：放大时先把玩家放在窗口中央
+        MAPV.centerPlayer = true;
         MAPV.ox = 0; MAPV.oy = 0;
+        MAPV.hover = null;
+        MAPV.tpSig = '';
         selectEvent(null);
     }
 
-    function bitmapsSettled(b) {
-        for (var i = 0; i < 9; i++) {
-            var bm = b.bitmaps[i];
-            if (!bm) continue;
-            var err = false;
-            try { err = bm.isError && bm.isError(); } catch (e) { err = false; }
-            if (err) continue;
-            var ready = true;
-            try { ready = bm.isReady(); } catch (e2) { ready = true; }
-            if (!ready) return false;
-        }
-        return true;
-    }
-
-    function drawQuad(ctx, src, sx, sy, sw, sh, dx, dy, dw, dh) {
-        if (!src || sx < 0 || sy < 0 || sx + sw > srcW(src) || sy + sh > srcH(src)) return false;
-        ctx.drawImage(src, sx, sy, sw, sh, dx, dy, dw, dh);
-        return true;
-    }
-
-    function drawNormalTile(b, id, dx, dy) {
-        var set = (id >= 1536 && id < 2048) ? 4 : 5 + Math.floor(id / 256);
-        var sx = (Math.floor(id / 128) % 2 * 8 + id % 8) * b.tw;
-        var sy = (Math.floor(id % 256 / 8) % 16) * b.th;
-        return drawQuad(b.ctx, b.sources[set], sx, sy, b.tw, b.th, dx, dy, b.rt, b.rt);
-    }
-
-    function drawAutoTile(b, id, dx, dy) {
-        if (typeof Tilemap === 'undefined' || !Tilemap.FLOOR_AUTOTILE_TABLE) return false;
-        var table = Tilemap.FLOOR_AUTOTILE_TABLE;
-        var kind = Math.floor((id - 2048) / 48);
-        var shape = (id - 2048) % 48;
-        var tx = kind % 8, ty = Math.floor(kind / 8);
-        var bx = 0, by = 0, set = 0;
-        if (id < 2816) {                       // A1：水面/瀑布，取第 0 帧
-            set = 0;
-            if (kind === 0) { bx = 0; by = 0; }
-            else if (kind === 1) { bx = 0; by = 3; }
-            else if (kind === 2) { bx = 6; by = 0; }
-            else if (kind === 3) { bx = 6; by = 3; }
-            else {
-                bx = Math.floor(tx / 4) * 8;
-                by = ty * 6 + Math.floor(tx / 2) % 2 * 3;
-                if (kind % 2 === 0) { /* 水面第 0 帧 */ }
-                else { bx += 6; table = Tilemap.WATERFALL_AUTOTILE_TABLE || table; }
-            }
-        } else if (id < 4352) {                // A2：地面
-            set = 1; bx = tx * 2; by = (ty - 2) * 3;
-        } else if (id < 5888) {                // A3：建筑外墙
-            set = 2; bx = tx * 2; by = (ty - 6) * 2;
-            table = Tilemap.WALL_AUTOTILE_TABLE || table;
-        } else {                               // A4：墙/顶
-            set = 3; bx = tx * 2;
-            by = Math.floor((ty - 10) * 2.5 + (ty % 2 === 1 ? 0.5 : 0));
-            if (ty % 2 === 1) table = Tilemap.WALL_AUTOTILE_TABLE || table;
-        }
-        var t = table[shape];
-        var src = b.sources[set];
-        if (!t || !src) return false;
-        var w1 = b.tw / 2, h1 = b.th / 2, dw = b.rt / 2, dh = b.rt / 2, ok = false;
-        for (var i = 0; i < 4; i++) {
-            var sx = (bx * 2 + t[i][0]) * w1;
-            var sy = (by * 2 + t[i][1]) * h1;
-            if (drawQuad(b.ctx, src, sx, sy, w1, h1, dx + (i % 2) * dw, dy + Math.floor(i / 2) * dh, dw, dh)) ok = true;
-        }
-        return ok;
-    }
-
-    function renderTileCell(b, x, y) {
-        var w = b.w, h = b.h, data = b.data, rt = b.rt, ctx = b.ctx;
-        var dx = x * rt, dy = y * rt;
-        ctx.fillStyle = '#000';
-        ctx.fillRect(dx, dy, rt, rt);
-        var wanted = 0, drawn = 0;
-        for (var pass = 0; pass < 2; pass++) {
-            for (var z = 0; z < 4; z++) {
-                var id = data[(z * h + y) * w + x] || 0;
-                if (id <= 0 || id >= 8192) continue;
-                var higher = !!(b.flags[id] & 0x10);
-                if ((pass === 1) !== higher) continue;
-                wanted++;
-                var ok = false;
-                try { ok = id >= 2048 ? drawAutoTile(b, id, dx, dy) : drawNormalTile(b, id, dx, dy); } catch (e) { ok = false; }
-                if (ok) drawn++;
-            }
-        }
-        if (wanted > 0 && drawn === 0) {
-            // 一块都画不出来：用底色格子代替
-            ctx.fillStyle = b.pass[y * w + x] ? COLOR_PASS : COLOR_BLOCK;
-            ctx.fillRect(dx, dy, rt, rt);
-        }
-        var sh = data[(4 * h + y) * w + x] || 0;
-        if (sh & 0x0f) {
-            ctx.fillStyle = 'rgba(0,0,0,0.5)';
-            for (var i = 0; i < 4; i++) {
-                if (sh & (1 << i)) ctx.fillRect(dx + (i % 2) * rt / 2, dy + Math.floor(i / 2) * rt / 2, rt / 2, rt / 2);
-            }
-        }
-    }
-
-    function stepBase() {
-        var b = MAPV.base;
-        if (!b || b.phase === 'done') return;
-        if (b.phase === 'wait') {
-            var timeout = Date.now() - b.t0 > 8000;
-            if (!bitmapsSettled(b) && !timeout) return;
-            for (var i = 0; i < 9; i++) b.sources[i] = bmDrawable(b.bitmaps[i]);
-            b.phase = 'render';
-        }
-        var t0 = (typeof performance !== 'undefined' ? performance.now() : Date.now());
-        while (b.row < b.h) {
-            for (var x = 0; x < b.w; x++) renderTileCell(b, x, b.row);
-            b.row++;
-            MAPV.dirty = true;
-            var now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
-            if (now - t0 > 8) break;
-        }
-        if (b.row >= b.h) b.phase = 'done';
-    }
-
     //---- 事件 ----------------------------------------------------------------
-    // 事件分类：tp=传送点（紫）、hid=可能的隐藏路径（橙）、ev=普通事件（蓝）
     var CLS_NAME = { ev: '普通事件', tp: '传送点', hid: '可能的隐藏路径' };
 
-    // 遍历事件指令（含一层公共事件调用），visit(command)
     function scanList(list, visit, depth, seen) {
         if (!list) return;
         for (var i = 0; i < list.length; i++) {
@@ -841,7 +854,6 @@
         }
     }
 
-    // 分析一个事件的所有页：传送指令(201) 和 “玩家穿墙”(移动路线 Through ON / 脚本 through)
     function analyzeEventData(d) {
         var res = { tps: [], through: [] };
         var pages = d.pages || [];
@@ -862,7 +874,6 @@
                     if (/through\s*=\s*false|setThrough\(\s*false/i.test(String(p[0]))) off = true; else on = true;
                 }
             }, 0, {});
-            // 只有“打开穿墙却没有在同一页里关掉”才算，过场动画里临时穿墙再关掉的不算
             if (on && !off) res.through.push(pi + 1);
         }
         return res;
@@ -874,12 +885,11 @@
         return 'ev';
     }
 
-    // 地图分析：事件分类 + “薄墙”隐藏路径格子
     function analyzeMap(b) {
         var w = b.w, h = b.h, data = b.data, n = w * h, i, x, y;
         b.an = {}; b.hidCells = []; b.stats = { pockets: 0, skipped: 0 };
         var curId = $gameMap.mapId();
-        var tpCells = {};      // 本图内传送的落点和入口，所在的“孤岛”算作已有解释
+        var tpCells = {};
         var evs = $dataMap.events || [];
         for (i = 0; i < evs.length; i++) {
             var d = evs[i];
@@ -895,27 +905,16 @@
                 }
             }
         }
-        if (n > 90000) return;   // 特别大的地图不做通行分析
-        // 每格四个方向的通行 + 是否有可见图块
+        if (n > 90000) return;
         var DIRS = [[2, 0, 1], [4, -1, 0], [6, 1, 0], [8, 0, -1]];
-        var mask = new Uint8Array(n), vis = new Uint8Array(n);
+        var mask = b.passMask, vis = new Uint8Array(n);
         for (y = 0; y < h; y++) {
             for (x = 0; x < w; x++) {
                 var idx = y * w + x, v = 0;
                 for (var z = 0; z < 4; z++) { var tid = data[(z * h + y) * w + x] || 0; if (tid > 0 && tid < 8192) { v = 1; break; } }
                 vis[idx] = v;
-                var m = 0;
-                if (v) {
-                    for (var k = 0; k < 4; k++) {
-                        var ok = false;
-                        try { ok = !!$gameMap.isPassable(x, y, DIRS[k][0]); } catch (e) { ok = false; }
-                        if (ok) m |= (1 << k);
-                    }
-                }
-                mask[idx] = m;
             }
         }
-        // 连通分量
         var comp = new Int32Array(n).fill(-1), sizes = [], queue = new Int32Array(n);
         for (i = 0; i < n; i++) {
             if (comp[i] !== -1 || !mask[i]) continue;
@@ -947,7 +946,6 @@
             var tx = parseInt(kk[0], 10), ty = parseInt(kk[1], 10);
             if (tx >= 0 && ty >= 0 && tx < w && ty < h && comp[ty * w + tx] >= 0) explained[comp[ty * w + tx]] = true;
         }
-        // 每个“走不到的孤岛”找出和主区域只隔一格障碍的格子（薄墙）
         var perComp = {}, touchEdge = {};
         for (y = 0; y < h; y++) {
             for (x = 0; x < w; x++) {
@@ -962,8 +960,8 @@
                     var bx = x + DIRS[dd][1], by = y + DIRS[dd][2], ax = x + DIRS[dd][1] * 2, ay = y + DIRS[dd][2] * 2;
                     if (ax < 0 || ay < 0 || ax >= w || ay >= h) continue;
                     var bi = by * w + bx, ai = ay * w + ax;
-                    if (!vis[bi] || mask[bi]) continue;            // 中间这格要是“看得见、完全不能走”的障碍
-                    if (comp[ai] < 0 || !R[comp[ai]]) continue;    // 另一侧要是玩家能走到的区域
+                    if (!vis[bi] || mask[bi]) continue;
+                    if (comp[ai] < 0 || !R[comp[ai]]) continue;
                     (perComp[ci] = perComp[ci] || []).push({ x: bx, y: by, size: sizes[ci], fx: ax, fy: ay, tx: x, ty: y });
                 }
             }
@@ -971,7 +969,7 @@
         var seenCell = {};
         for (var cc in perComp) {
             var cells = perComp[cc];
-            if (cells.length > 4) { b.stats.skipped++; continue; }     // 边界太长：多半是大片装饰地面/屋顶，不当隐藏路径
+            if (cells.length > 4) { b.stats.skipped++; continue; }
             b.stats.pockets++;
             for (i = 0; i < cells.length; i++) {
                 var ck = cells[i].x + ',' + cells[i].y;
@@ -1010,12 +1008,10 @@
         var n = o && (typeof o === 'string' ? o : o.name);
         return n ? '「' + n + '」' : '';
     }
-
     function mapNameOf(id) {
         try { return $dataMapInfos && $dataMapInfos[id] && $dataMapInfos[id].name ? '「' + $dataMapInfos[id].name + '」' : ''; }
         catch (e) { return ''; }
     }
-
     function pageCheck(ev, page) {
         var c = page.conditions || {}, why = [], mapId = $gameMap.mapId();
         try {
@@ -1037,19 +1033,17 @@
         } catch (e) { /* ignore */ }
         return why;
     }
-
     function tpText(tp) {
         if (tp.byVar) return '第' + tp.page + '页：目的地由变量决定（地图#' + tp.mapId + '，X#' + tp.x + '，Y#' + tp.y + '）';
         var cur = $gameMap.mapId();
         var nm = tp.mapId === cur ? '本图' : '地图 ' + tp.mapId + mapNameOf(tp.mapId);
         return '第' + tp.page + '页：→ ' + nm + ' (' + tp.x + ', ' + tp.y + ')';
     }
-
     function describeEvent(item) {
         var ev = item.ev, d = item.d, pages = d.pages || [];
         var lines = [];
         lines.push('事件 #' + item.id + (d.name ? '「' + d.name + '」' : '（无名称）'));
-        var clsText = '类别：' + CLS_NAME[item.cls] + (item.cls === 'tp' ? '（紫）' : item.cls === 'hid' ? '（橙）' : '（蓝）');
+        var clsText = '类别：' + CLS_NAME[item.cls] + (item.cls === 'tp' ? '（紫圈）' : item.cls === 'hid' ? '（橙）' : '（灰圆）');
         lines.push(clsText);
         var an = item.an;
         if (an.tps.length) {
@@ -1068,9 +1062,9 @@
             lines.push('当前页：第 ' + (cur + 1) + ' / ' + pages.length + ' 页（出现中' +
                        (item.hasImg ? '' : '，无图像') + '）');
         } else if (ev._erased) {
-            lines.push('当前页：无（未出现：已被「暂时消除事件」擦除，标记为空心）');
+            lines.push('当前页：无（未出现：已被「暂时消除事件」擦除）');
         } else {
-            lines.push('当前页：无 / 共 ' + pages.length + ' 页（未出现：所有页面的出现条件都不满足，标记为空心）');
+            lines.push('当前页：无 / 共 ' + pages.length + ' 页（未出现：页面条件不满足）');
         }
         var max = Math.min(pages.length, 6);
         for (var i = 0; i < max; i++) {
@@ -1082,7 +1076,6 @@
         if (pages.length > max) lines.push('  …… 还有 ' + (pages.length - max) + ' 页');
         return lines.join('\n');
     }
-
     function describeCell(c) {
         return ['可能的隐藏路径（橙）：薄墙 (' + c.x + ', ' + c.y + ')',
                 '这格看起来是障碍，一侧 (' + c.fx + ', ' + c.fy + ') 是你能走到的区域，',
@@ -1094,18 +1087,23 @@
         MAPV.sel = item ? item.key : null;
         if (!item) { MAPV.selIds = ''; MAPV.selIdx = 0; }
         MAPV.dirty = true;
-        if (MAPV.info) {
-            if (!item) { MAPV.info.style.display = 'none'; MAPV.infoText = ''; }
-        }
+        if (MAPV.info && !item) { MAPV.info.style.display = 'none'; MAPV.infoText = ''; }
     }
 
-    // 点击/滚轮调整透明度
     function setMapOpacity(v, save) {
         v = Math.max(0.2, Math.min(1, Math.round(v * 20) / 20));
         MAPV.opacity = v;
-        if (save !== false) {
-            try { window.localStorage.setItem(OPACITY_KEY, String(v)); } catch (e) { /* ignore */ }
-        }
+        if (save !== false) saveItem(OPACITY_KEY, String(v));
+        MAPV.dirty = true;
+    }
+    function setTileSize(sz, save) {
+        sz = Math.max(SMIN, Math.min(SMAX, Math.round(sz || SDEF)));
+        if (sz === MAPV.tileSize && MAPV.sizeEl && MAPV.sizeEl.textContent === sz + 'px') return;
+        MAPV.tileSize = sz;
+        if (MAPV.slider && MAPV.slider.value !== String(sz)) MAPV.slider.value = String(sz);
+        if (MAPV.sizeEl) MAPV.sizeEl.textContent = sz + 'px';
+        if (save !== false) saveItem(SIZE_KEY, String(sz));
+        MAPV.layKey = '';
         MAPV.dirty = true;
     }
     QSL.setMapOpacity = function(v) { setMapOpacity(v, true); };
@@ -1122,36 +1120,20 @@
 
     function onMapClick(e) {
         try {
-            if (MAPV.suppress) return;
-            if (!MAPV.lay || !MAPV.base) return;
-            var p = localXY(e), px = p.x, py = p.y;
-            var L = MAPV.lay;
-            if (py < L.headH) {
-                var k = hitBtn(p);
-                if (k === 'minus') setMapOpacity(MAPV.opacity - 0.05, true);
-                else if (k === 'plus') setMapOpacity(MAPV.opacity + 0.05, true);
-                else if (k === 'text') setMapOpacity(cfg.mapOpacity, true);     // 点百分数：恢复参数里的默认值
-                else if (k === 'zminus') zoomBy(1 / ZSTEP);
-                else if (k === 'zplus') zoomBy(ZSTEP);
-                else if (k === 'ztext') setZoom(1);
-                else if (k === 'reset') resetView();
-                return;
-            }
-            // 只认窗口里看得见的部分；点到窗口外的内容（被裁掉）不算
-            if (!inView(p)) { selectEvent(null); return; }
-            var radius = Math.max(Math.min(L.s * 0.6, 14 * L.ui), 6 * L.ui);
+            if (MAPV.suppress || !MAPV.lay || !MAPV.base) return;
+            var p = localXY(e), L = MAPV.lay;
+            var radius = Math.max(L.s * 0.65, 9);
             var list = collectPickables(), cands = [];
             for (var i = 0; i < list.length; i++) {
                 var it = list[i];
                 var cx = L.mx + (it.x + 0.5) * L.s, cy = L.my + (it.y + 0.5) * L.s;
-                var dist = Math.sqrt((cx - px) * (cx - px) + (cy - py) * (cy - py));
+                var dist = Math.sqrt((cx - p.x) * (cx - p.x) + (cy - p.y) * (cy - p.y));
                 if (dist <= radius) cands.push({ it: it, dist: dist });
             }
             if (!cands.length) { selectEvent(null); return; }
             cands.sort(function(a, b) { return (a.dist - b.dist) || (a.it.id - b.it.id); });
             var ids = cands.map(function(c) { return c.it.key; }).join(',');
-            var idx = 0;
-            if (ids === MAPV.selIds) idx = (MAPV.selIdx + 1) % cands.length;
+            var idx = (ids === MAPV.selIds) ? (MAPV.selIdx + 1) % cands.length : 0;
             MAPV.selIds = ids; MAPV.selIdx = idx;
             MAPV.sel = cands[idx].it.key;
             MAPV.infoText = '';
@@ -1184,81 +1166,128 @@
         placeInfo();
     }
 
-    // 详情框默认放在窗口下面；下面放不下就放上面；上下都放不下（窗口很大）就盖在窗口内部的底部
     function placeInfo() {
         var info = MAPV.info, L = MAPV.lay;
         if (!info || !L || !MAPV.root || info.style.display === 'none') return;
         var r = MAPV.root.getBoundingClientRect();
-        var h = info.offsetHeight + 6;
-        var mode = 'below';
-        if (r.top + L.ch + h > window.innerHeight) mode = (r.top - h >= 0) ? 'above' : 'inside';
-        info.style.top = mode === 'below' ? '100%' : 'auto';
-        info.style.bottom = mode === 'below' ? 'auto' : (mode === 'above' ? '100%' : '2px');
-        info.style.marginTop = mode === 'below' ? '3px' : '0';
-        info.style.marginBottom = mode === 'above' ? '3px' : '0';
-        info.style.pointerEvents = mode === 'inside' ? 'none' : 'auto';   // 盖在地图上时让点击穿过去，不挡住下面的标记
+        var wc = MAPV.winCur || { x: 8, y: 8 };
+        var winW = L.cw + 3, winH = L.ch + BAR_H + 3;
+        var infoW = Math.min(340, info.offsetWidth || 280);
+        if (wc.x + winW + 8 + infoW <= r.width) {
+            info.style.left = (wc.x + winW + 8) + 'px';
+            info.style.top = Math.max(6, Math.min(wc.y, r.height - 200)) + 'px';
+        } else if (wc.x - 8 - infoW >= 0) {
+            info.style.left = (wc.x - 8 - infoW) + 'px';
+            info.style.top = Math.max(6, Math.min(wc.y, r.height - 200)) + 'px';
+        } else {
+            info.style.left = Math.max(6, Math.min(wc.x, r.width - infoW - 6)) + 'px';
+            info.style.top = Math.min(wc.y + winH + 6, Math.max(6, r.height - 200)) + 'px';
+        }
+        info.style.bottom = 'auto';
     }
 
-    //---- 布局、缩放、平移 ----------------------------------------------------
-    // 窗口大小跟着内容走：缩小时窗口变小，放大时窗口变大，大到画面的 96%×92% 后停住，
-    // 超出的部分用拖动平移来看。zoom=1 时和 v1.4.0 的默认大小一样。
-    function computeLayout(rect, zoom) {
-        var W = MAPV.base.w, H = MAPV.base.h;
-        var ui = Math.max(0.75, Math.min(1.8, rect.width / 816));
-        var headH = Math.round(32 * ui);
-        var maxW = Math.floor(rect.width * 0.42), maxH = Math.floor(rect.height * 0.6);
-        var minW = Math.round(360 * ui);
-        var s0 = Math.min((maxW - 2) / W, (maxH - headH - 2) / H, 24 * ui);
-        if (!(s0 > 0.2)) s0 = 0.2;
-        var z = Math.max(ZMIN, Math.min(ZMAX, zoom));
-        var s = Math.max(Math.min(0.2, s0), Math.min(Math.max(s0, 96 * ui), s0 * z));
-        var maxVW = Math.max(40, Math.floor(rect.width * 0.96) - 2);
-        var maxVH = Math.max(40, Math.floor(rect.height * 0.92) - headH - 2);
-        var vh = Math.ceil(Math.max(Math.min(H * s, maxVH), 16 * ui));
-        var cw = Math.ceil(Math.max(Math.min(W * s, maxVW) + 2, minW));
-        cw = Math.max(60, Math.min(cw, Math.floor(rect.width)));
-        return { ui: ui, headH: headH, s: s, s0: s0, z: s / s0, mk: Math.min(1.8, Math.max(1, Math.sqrt(s / s0))),
-                 vx: 1, vy: headH, vw: cw - 2, vh: vh, cw: cw, ch: headH + vh + 2,
-                 mx: 1, my: headH, mw: W * s, mh: H * s };
+    function refreshTpList(force) {
+        if (!MAPV.tpPanel || !MAPV.tpOpen) return;
+        var list = collectEvents().filter(function(it) { return it.cls === 'tp'; });
+        list.sort(function(a, b) { return a.id - b.id; });
+        var sig = list.map(function(it) { return it.id + ':' + it.x + ',' + it.y + ':' + (it.active ? 1 : 0); }).join('|');
+        if (!force && sig === MAPV.tpSig) return;
+        MAPV.tpSig = sig;
+        MAPV.tpPanel.innerHTML = '';
+        var hdr = document.createElement('div');
+        hdr.style.cssText = 'padding:3px 10px 6px;font-weight:bold;border-bottom:1px solid rgba(255,255,255,0.16);display:flex;justify-content:space-between;align-items:center;';
+        hdr.textContent = '传送点列表 (' + list.length + ')';
+        var cls = document.createElement('span');
+        cls.textContent = '×';
+        cls.style.cssText = 'cursor:pointer;padding:0 4px;font-size:15px;opacity:0.8;';
+        cls.addEventListener('click', function() {
+            MAPV.tpOpen = false;
+            MAPV.tpPanel.style.display = 'none';
+        }, false);
+        hdr.appendChild(cls);
+        MAPV.tpPanel.appendChild(hdr);
+        if (!list.length) {
+            var empty = document.createElement('div');
+            empty.style.cssText = 'padding:10px;opacity:0.75;';
+            empty.textContent = '当前地图没有传送点';
+            MAPV.tpPanel.appendChild(empty);
+            return;
+        }
+        list.forEach(function(it) {
+            var row = document.createElement('div');
+            row.style.cssText = 'padding:5px 10px;cursor:pointer;display:flex;flex-direction:column;gap:2px;border-bottom:1px solid rgba(255,255,255,0.08);';
+            row.addEventListener('mouseenter', function() { row.style.background = 'rgba(255,255,255,0.12)'; }, false);
+            row.addEventListener('mouseleave', function() { row.style.background = 'transparent'; }, false);
+            var top = document.createElement('div');
+            top.style.cssText = 'display:flex;align-items:center;gap:6px;';
+            var badge = document.createElement('span');
+            badge.textContent = String(it.id);
+            badge.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 3px;' +
+                'border-radius:50%;background:' + COL_EV_BG + ';color:' + COL_EV_TXT + ';border:2px solid ' + COL_TP_RING + ';font-size:10px;font-weight:bold;';
+            var nm = document.createElement('span');
+            nm.textContent = (it.d.name || '传送点') + ' (' + it.x + ',' + it.y + ')' + (it.active ? '' : ' [未出现]');
+            nm.style.cssText = 'font-weight:bold;opacity:' + (it.active ? '1' : '0.65') + ';';
+            top.appendChild(badge); top.appendChild(nm);
+            row.appendChild(top);
+            if (it.an.tps.length) {
+                var dst = document.createElement('div');
+                dst.style.cssText = 'font-size:11px;opacity:0.8;padding-left:24px;';
+                dst.textContent = tpText(it.an.tps[0]);
+                row.appendChild(dst);
+            }
+            row.addEventListener('click', function() {
+                MAPV.sel = it.key; MAPV.selIds = it.key; MAPV.selIdx = 0; MAPV.infoText = '';
+                centerOnTile(it.x, it.y);
+                MAPV.dirty = true;
+                refreshInfo();
+            }, false);
+            MAPV.tpPanel.appendChild(row);
+        });
     }
 
-    // 把内容偏移夹到合理范围：内容比窗口小就居中，比窗口大就不许露出空白
+    //---- 布局与偏移 ----------------------------------------------------------
+    function computeLayout(rect) {
+        var W = MAPV.base.w, H = MAPV.base.h, s = MAPV.tileSize;
+        var maxVW = Math.max(80, Math.floor(rect.width) - 12);
+        var maxVH = Math.max(60, Math.floor(rect.height - BAR_H - 56));
+        var vw = Math.min(Math.max(140, Math.ceil(W * s)), maxVW);
+        var vh = Math.min(Math.ceil(H * s), maxVH);
+        return { s: s, vx: 0, vy: 0, vw: vw, vh: vh, cw: vw, ch: vh, mx: 0, my: 0, mw: W * s, mh: H * s };
+    }
     function clampOff(L, ox, oy) {
-        var cwid = L.mw, chei = L.mh;
-        ox = cwid <= L.vw ? (L.vw - cwid) / 2 : Math.max(L.vw - cwid, Math.min(0, ox));
-        oy = chei <= L.vh ? (L.vh - chei) / 2 : Math.max(L.vh - chei, Math.min(0, oy));
+        ox = L.mw <= L.vw ? (L.vw - L.mw) / 2 : Math.max(L.vw - L.mw, Math.min(0, ox));
+        oy = L.mh <= L.vh ? 0 : Math.max(L.vh - L.mh, Math.min(0, oy));
         return [ox, oy];
     }
-
     function syncOffset() {
         var L = MAPV.lay;
         if (!L) return;
         var c = clampOff(L, MAPV.ox, MAPV.oy);
         MAPV.ox = c[0]; MAPV.oy = c[1];
-        L.mx = L.vx + MAPV.ox; L.my = L.vy + MAPV.oy;
+        L.mx = MAPV.ox; L.my = MAPV.oy;
     }
-
     function setOffset(ox, oy) {
         MAPV.ox = ox; MAPV.oy = oy;
         syncOffset();
         MAPV.dirty = true;
     }
+    function centerOnTile(tx, ty) {
+        var L = MAPV.lay;
+        if (!L) return;
+        setOffset(L.vw / 2 - (tx + 0.5) * L.s, L.vh / 2 - (ty + 0.5) * L.s);
+    }
 
     function applyLayout(rect) {
-        var key = MAPV.base.w + 'x' + MAPV.base.h + '@' + Math.round(rect.width) + 'x' + Math.round(rect.height) +
-            '/' + (window.devicePixelRatio || 1) + '/z' + MAPV.zoom.toFixed(5);
-        if (key === MAPV.layKey && MAPV.lay) return;
-        var L = computeLayout(rect, MAPV.zoom);
         var dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
-        MAPV.zoom = L.z;
+        var key = MAPV.base.w + 'x' + MAPV.base.h + '@' + Math.round(rect.width) + 'x' + Math.round(rect.height) +
+            '/' + dpr + '/s' + MAPV.tileSize;
+        if (key === MAPV.layKey && MAPV.lay) return;
+        var L = computeLayout(rect);
         MAPV.lay = L; MAPV.layKey = key; MAPV.dpr = dpr;
         if (MAPV.centerPlayer) {
             MAPV.centerPlayer = false;
             try {
-                var gx = typeof $gamePlayer._realX === 'number' ? $gamePlayer._realX : $gamePlayer.x;
-                var gy = typeof $gamePlayer._realY === 'number' ? $gamePlayer._realY : $gamePlayer.y;
-                MAPV.ox = L.vw / 2 - (gx + 0.5) * L.s;
-                MAPV.oy = L.vh / 2 - (gy + 0.5) * L.s;
+                centerOnTile($gamePlayer.x, $gamePlayer.y);
             } catch (e) { MAPV.ox = 0; MAPV.oy = 0; }
         }
         syncOffset();
@@ -1266,296 +1295,205 @@
         MAPV.canvas.style.height = L.ch + 'px';
         MAPV.canvas.width = Math.round(L.cw * dpr);
         MAPV.canvas.height = Math.round(L.ch * dpr);
-        var fs = Math.max(10, Math.round(12 * L.ui));
-        MAPV.info.style.width = L.cw + 'px';
-        MAPV.info.style.fontSize = fs + 'px';
         MAPV.dirty = true;
     }
 
-    // 窗口位置：相对游戏画面左上角；超出画面（或浏览器窗口）时夹回可见范围
-    function boundPos(rect, L, p) {
-        var x = Math.max(0, Math.min(p.x, rect.width - L.cw));
-        var y = Math.max(0, Math.min(p.y, rect.height - L.ch));
-        var ax = Math.max(0, Math.min(rect.left + x, (window.innerWidth || 1e9) - L.cw));
-        var ay = Math.max(0, Math.min(rect.top + y, (window.innerHeight || 1e9) - L.ch));
-        return { x: ax - rect.left, y: ay - rect.top };
-    }
-    function placeRoot(rect) {
+    function placeWin(rect) {
         var L = MAPV.lay;
-        if (!L || !MAPV.root) return;
-        var p = boundPos(rect, L, MAPV.pos || { x: 6 * L.ui, y: 6 * L.ui });
-        var ax = rect.left + p.x, ay = rect.top + p.y;
-        MAPV.cur = { x: p.x, y: p.y };
-        var k = Math.round(ax) + ',' + Math.round(ay);
+        if (!L || !MAPV.win) return;
+        var p = MAPV.winPos || { x: 8, y: 8 };
+        var winW = L.cw + 3, winH = L.ch + BAR_H + 3;
+        var x = Math.max(0, Math.min(p.x, rect.width - winW));
+        var y = Math.max(0, Math.min(p.y, rect.height - winH));
+        MAPV.winCur = { x: Math.round(x), y: Math.round(y) };
+        MAPV.win.style.left = MAPV.winCur.x + 'px';
+        MAPV.win.style.top = MAPV.winCur.y + 'px';
+        if (MAPV.hdrTitle) {
+            var t = '⠿ ' + mapTitle();
+            if (t !== MAPV.lastTitle) {
+                MAPV.lastTitle = t;
+                MAPV.hdrTitle.textContent = t;
+            }
+        }
+    }
+
+    function placeRoot(rect) {
+        var k = Math.round(rect.left) + ',' + Math.round(rect.top) + ',' + Math.round(rect.width) + ',' + Math.round(rect.height);
         if (k !== MAPV.rectKey) {
             MAPV.rectKey = k;
-            MAPV.root.style.left = Math.round(ax) + 'px';
-            MAPV.root.style.top = Math.round(ay) + 'px';
+            MAPV.root.style.left = Math.round(rect.left) + 'px';
+            MAPV.root.style.top = Math.round(rect.top) + 'px';
+            MAPV.root.style.width = Math.round(rect.width) + 'px';
+            MAPV.root.style.height = Math.round(rect.height) + 'px';
         }
+        placeWin(rect);
     }
 
-    function savePos() {
-        saveItem(POS_KEY, MAPV.pos ? JSON.stringify({ x: Math.round(MAPV.pos.x), y: Math.round(MAPV.pos.y) }) : null);
-    }
-
-    // 以窗口里 (cx, cy)（画布内的像素坐标）为中心缩放；不给坐标就以窗口中心缩放
-    function zoomBy(factor, cx, cy) {
-        var b = MAPV.base, L = MAPV.lay;
-        if (!b || !L) return false;
-        var rect = gameCanvasRect();
-        if (!rect) return false;
-        if (cx === undefined || cy === undefined || cx < L.vx || cx > L.vx + L.vw || cy < L.vy || cy > L.vy + L.vh) {
-            cx = L.vx + L.vw / 2; cy = L.vy + L.vh / 2;
-        }
-        var wx = (cx - L.mx) / L.s, wy = (cy - L.my) / L.s;       // 鼠标下的地图格坐标（小数）
-        var L2 = computeLayout(rect, MAPV.zoom * factor);
-        if (Math.abs(L2.s - L.s) < 1e-9) return false;
-        var ox = cx - L2.vx - wx * L2.s, oy = cy - L2.vy - wy * L2.s;
-        var c = clampOff(L2, ox, oy);
-        var cur = MAPV.cur || { x: 0, y: 0 }, np = { x: cur.x, y: cur.y };
-        // 窗口大小跟着内容变（或内容比窗口小）时，挪一下窗口，让鼠标下的那一点保持不动
-        if (L2.cw !== L.cw || L2.mw <= L2.vw || L.mw <= L.vw) np.x = cur.x + (ox - c[0]);
-        if (L2.ch !== L.ch || L2.mh <= L2.vh || L.mh <= L.vh) np.y = cur.y + (oy - c[1]);
-        // 窗口已经贴到画面边缘挪不动时，用平移来补偿，让鼠标下的那一点尽量不动
-        var cp = boundPos(rect, L2, np);
-        c = clampOff(L2, c[0] + (np.x - cp.x), c[1] + (np.y - cp.y));
-        np = cp;
-        MAPV.zoom = L2.z; MAPV.ox = c[0]; MAPV.oy = c[1]; MAPV.pos = np;
-        MAPV.layKey = '';
-        saveItem(ZOOM_KEY, String(Math.round(MAPV.zoom * 10000) / 10000));
-        savePos();
-        MAPV.dirty = true;
-        try { mapTick(); } catch (e) { console.error('[QuickSaveLoad]', e); }
-        if (MAPV.cur) { MAPV.pos = { x: MAPV.cur.x, y: MAPV.cur.y }; savePos(); }   // 记下实际（夹回画面内之后）的位置
-        return true;
-    }
-
-    function setZoom(z) {
-        if (!MAPV.base || !MAPV.lay) { MAPV.zoom = Math.max(ZMIN, Math.min(ZMAX, z)); return; }
-        zoomBy(z / MAPV.zoom);
-    }
-
-    // 复位：缩放 100%、窗口回到默认位置、内容回到默认（放大时对准玩家）
-    function resetView() {
-        MAPV.zoom = 1; MAPV.pos = null; MAPV.ox = 0; MAPV.oy = 0;
-        MAPV.centerPlayer = true; MAPV.layKey = ''; MAPV.dirty = true;
-        saveItem(ZOOM_KEY, null); saveItem(POS_KEY, null);
-        try { mapTick(); } catch (e) { console.error('[QuickSaveLoad]', e); }
-    }
-
-    function mapTitle() {
-        var id = $gameMap.mapId(), n = '';
-        try {
-            if (typeof $dataMapInfos !== 'undefined' && $dataMapInfos && $dataMapInfos[id]) n = $dataMapInfos[id].name || '';
-        } catch (e) { n = ''; }
-        try { if ($gameMap.displayName && $gameMap.displayName()) n = $gameMap.displayName(); } catch (e2) { /* ignore */ }
-        return '地图 ' + id + (n ? ' ' + n : '');
-    }
-
-    function drawMarkers(ctx, L, list) {
-        var s = L.s;
-        var m = Math.max(3, Math.min(s * 0.7, 12 * L.ui * L.mk));
-        var COL = { ev: '#3b8cff', tp: '#b455ff', hid: '#ff9a1f' };
-        var groups = { ev: [], tp: [], hid: [] }, i, k, p;
-        for (i = 0; i < list.length; i++) groups[list[i].cls].push(list[i]);
-        function pos(it) { return [L.mx + (it.rx + 0.5) * s, L.my + (it.ry + 0.5) * s]; }
-        var lw = Math.max(1, L.ui);
-        // 橙色圆点：薄墙格子（可能的隐藏路径）
-        var cells = (MAPV.base && MAPV.base.hidCells) || [];
-        var cr = Math.max(2.5, Math.min(s * 0.4, 6 * L.ui * L.mk));
-        for (i = 0; i < cells.length; i++) {
-            var cx = L.mx + (cells[i].x + 0.5) * s, cy = L.my + (cells[i].y + 0.5) * s;
-            ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2);
-            ctx.fillStyle = COL.hid; ctx.fill();
-            ctx.lineWidth = lw; ctx.strokeStyle = 'rgba(0,0,0,0.7)'; ctx.stroke();
-        }
-        // 事件：先画普通（蓝），再橙，最后紫；未出现的画成同色空心方框，出现的画成实心方块
-        ['ev', 'hid', 'tp'].forEach(function(cls) {
-            var arr = groups[cls];
-            ctx.lineWidth = lw;
-            for (var j = 0; j < arr.length; j++) {
-                if (arr[j].active) continue;
-                var q = pos(arr[j]);
-                ctx.strokeStyle = COL[cls];
-                ctx.strokeRect(q[0] - m / 2 + 0.5, q[1] - m / 2 + 0.5, m - 1, m - 1);
-            }
-            for (j = 0; j < arr.length; j++) {
-                if (!arr[j].active) continue;
-                var q2 = pos(arr[j]);
-                ctx.fillStyle = COL[cls];
-                ctx.fillRect(q2[0] - m / 2, q2[1] - m / 2, m, m);
-                if (m >= 5) {
-                    ctx.strokeStyle = 'rgba(0,0,0,0.65)';
-                    ctx.strokeRect(q2[0] - m / 2 + 0.5, q2[1] - m / 2 + 0.5, m - 1, m - 1);
-                }
-            }
-        });
-        // 选中的标记：白色粗框
-        if (MAPV.sel !== null) {
-            var sx = null, sy = null;
-            if (MAPV.sel.charAt(0) === 'c') {
-                for (k = 0; k < cells.length; k++) if (('c' + cells[k].x + '_' + cells[k].y) === MAPV.sel) { sx = L.mx + (cells[k].x + 0.5) * s; sy = L.my + (cells[k].y + 0.5) * s; }
-            } else {
-                for (k = 0; k < list.length; k++) if (list[k].key === MAPV.sel) { p = pos(list[k]); sx = p[0]; sy = p[1]; break; }
-            }
-            if (sx !== null) {
-                var a = m + 4 * L.ui;
-                ctx.lineWidth = Math.max(2, 2 * L.ui);
-                ctx.strokeStyle = '#ffffff';
-                ctx.strokeRect(sx - a / 2, sy - a / 2, a, a);
-            }
-        }
-        // 玩家：绿色圆点带白边
-        var px = L.mx + ((typeof $gamePlayer._realX === 'number' ? $gamePlayer._realX : $gamePlayer.x) + 0.5) * s;
-        var py = L.my + ((typeof $gamePlayer._realY === 'number' ? $gamePlayer._realY : $gamePlayer.y) + 0.5) * s;
-        var pr = Math.max(3, Math.min(s * 0.55, 8 * L.ui * L.mk));
-        ctx.beginPath();
-        ctx.arc(px, py, pr, 0, Math.PI * 2);
-        ctx.fillStyle = '#2ee66b';
-        ctx.fill();
-        ctx.lineWidth = Math.max(1.5, 1.5 * L.ui);
-        ctx.strokeStyle = '#ffffff';
-        ctx.stroke();
-    }
-
-    function drawLegend(ctx, L, y, counts, limit) {
-        var fs = Math.max(9, Math.round(11 * L.ui));
-        ctx.font = fs + 'px "Microsoft YaHei",sans-serif';
-        ctx.textBaseline = 'middle';
-        var x = 6 * L.ui, b = Math.round(8 * L.ui);
-        function item(kind, text) {
-            if (kind === 'p') {
-                ctx.beginPath(); ctx.arc(x + b / 2, y, b / 2, 0, Math.PI * 2);
-                ctx.fillStyle = '#2ee66b'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = '#fff'; ctx.stroke();
-            } else {
-                ctx.fillStyle = kind === 'b' ? '#3b8cff' : kind === 'u' ? '#b455ff' : '#ff9a1f';
-                ctx.fillRect(x, y - b / 2, b, b);
-            }
-            x += b + 3;
-            ctx.fillStyle = '#fff';
-            ctx.fillText(text, x, y);
-            x += ctx.measureText(text).width + 7 * L.ui;
-        }
-        item('p', '玩家');
-        item('b', '事件 ' + counts.ev);
-        item('u', '传送 ' + counts.tp);
-        item('o', '隐藏 ' + counts.hid);
-        var note = '空心=未出现';
-        if (x + ctx.measureText(note).width + 14 * L.ui + b < limit) {
-            ctx.strokeStyle = '#ccc'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y - b / 2 + 0.5, b - 1, b - 1);
-            ctx.fillStyle = '#ddd'; ctx.fillText(note, x + b + 3, y);
-        }
-    }
-
-    // 一组 [标签 －  值  ＋]，从 right 往左画；登记按钮位置到 MAPV.btn[prefix+'minus'/'plus'/'text']
-    function drawStepper(ctx, L, right, cy, tag, value, prefix) {
-        var fs = Math.max(10, Math.round(12 * L.ui));
-        var bw = Math.round(16 * L.ui), bh = Math.round(16 * L.ui);
-        ctx.font = 'bold ' + fs + 'px "Microsoft YaHei",sans-serif';
-        var tw = Math.ceil(ctx.measureText('100%').width) + 4;
-        var gap = 3 * L.ui;
-        var xPlus = right - bw;
-        var xText = xPlus - gap - tw;
-        var xMinus = xText - gap - bw;
-        var top = cy - bh / 2;
-        ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
-        [[xMinus, '－'], [xPlus, '＋']].forEach(function(b) {
-            ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(b[0], top, bw, bh);
-            ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1; ctx.strokeRect(b[0] + 0.5, top + 0.5, bw - 1, bh - 1);
-            ctx.fillStyle = '#fff'; ctx.fillText(b[1], b[0] + bw / 2, cy);
-        });
-        ctx.fillStyle = '#ffe9a8';
-        ctx.fillText(value, xText + tw / 2, cy);
-        ctx.textAlign = 'right';
-        ctx.font = Math.max(9, fs - 1) + 'px "Microsoft YaHei",sans-serif';
-        ctx.fillStyle = '#b8c4d0';
-        ctx.fillText(tag, xMinus - gap - 1, cy);
-        var tagW = ctx.measureText(tag).width;
-        ctx.textAlign = 'left';
-        var B = MAPV.btn;
-        B[prefix + 'minus'] = [xMinus, top, bw, bh];
-        B[prefix + 'plus'] = [xPlus, top, bw, bh];
-        B[prefix + 'text'] = [xText, top, tw, bh];
-        return xMinus - gap - 1 - tagW;
-    }
-
-    function drawResetButton(ctx, L, right, cy) {
-        var fs = Math.max(10, Math.round(12 * L.ui));
-        var bw = Math.round(32 * L.ui), bh = Math.round(16 * L.ui);
-        var x = right - bw, top = cy - bh / 2;
-        ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(x, top, bw, bh);
-        ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, top + 0.5, bw - 1, bh - 1);
-        ctx.font = fs + 'px "Microsoft YaHei",sans-serif';
-        ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
-        ctx.fillStyle = '#fff';
-        ctx.fillText('复位', x + bw / 2, cy);
-        ctx.textAlign = 'left';
-        MAPV.btn.reset = [x, top, bw, bh];
-        return x;
-    }
-
-    function drawBase(ctx, b, L) {
-        // 只画窗口里看得见的那部分图块，放大很多倍也不会画出巨大的目标区域
-        var s = L.s, rt = b.rt;
-        var tx0 = Math.max(0, Math.floor((L.vx - L.mx) / s)), ty0 = Math.max(0, Math.floor((L.vy - L.my) / s));
-        var tx1 = Math.min(b.w, Math.ceil((L.vx + L.vw - L.mx) / s)), ty1 = Math.min(b.h, Math.ceil((L.vy + L.vh - L.my) / s));
-        if (tx1 <= tx0 || ty1 <= ty0) return;
-        ctx.imageSmoothingEnabled = s <= rt * 1.01;     // 放大到比原图块还大时用硬边像素，更清晰
-        try { ctx.imageSmoothingQuality = 'high'; } catch (e) { /* ignore */ }
-        ctx.drawImage(b.canvas, tx0 * rt, ty0 * rt, (tx1 - tx0) * rt, (ty1 - ty0) * rt,
-                      L.mx + tx0 * s, L.my + ty0 * s, (tx1 - tx0) * s, (ty1 - ty0) * s);
-    }
-
+    //---- 绘制（MTool 风格）---------------------------------------------------
     function redraw() {
         var b = MAPV.base, L = MAPV.lay, ctx = MAPV.ctx;
         if (!b || !L || !ctx) return;
-        var dpr = MAPV.dpr || 1;
+        var dpr = MAPV.dpr || 1, s = L.s, w = b.w, h = b.h;
+        var tx0 = Math.max(0, Math.floor(-L.mx / s));
+        var ty0 = Math.max(0, Math.floor(-L.my / s));
+        var tx1 = Math.min(w, Math.ceil((L.vw - L.mx) / s));
+        var ty1 = Math.min(h, Math.ceil((L.vh - L.my) / s));
+
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.globalAlpha = 1;
         ctx.clearRect(0, 0, L.cw, L.ch);
-        // 标题栏背景：固定不透明度，不随地图透明度变化
-        ctx.fillStyle = 'rgba(10,12,16,0.92)';
-        ctx.fillRect(0, 0, L.cw, L.headH);
-        // 地图区域：衬底 + 底图，只有这两样乘上透明度
+
+        // 1. 地图底色衬底与网格（受透明度影响）
         ctx.save();
-        ctx.beginPath(); ctx.rect(0, L.headH, L.cw, L.ch - L.headH); ctx.clip();
         ctx.globalAlpha = MAPV.opacity;
-        ctx.fillStyle = 'rgba(10,12,16,0.88)';
-        ctx.fillRect(0, L.headH, L.cw, L.ch - L.headH);
-        ctx.beginPath(); ctx.rect(L.vx, L.vy, L.vw, L.vh); ctx.clip();
-        drawBase(ctx, b, L);
-        ctx.restore();
-        ctx.globalAlpha = 1;
-        // 窗口边框（不透明）
-        ctx.strokeStyle = COLOR_BORDER;
+        ctx.fillStyle = COL_BG_TINT;
+        ctx.fillRect(0, 0, L.cw, L.ch);
+
+        // 细白网格线
+        ctx.strokeStyle = COL_GRID;
         ctx.lineWidth = 1;
-        ctx.strokeRect(0.5, L.headH - 0.5, L.cw - 1, L.vh + 2);
-        // 标记（不透明），裁在窗口范围内
-        var list = collectEvents();
-        var counts = { ev: 0, tp: 0, hid: (b.hidCells || []).length };
-        for (var i = 0; i < list.length; i++) {
-            if (list[i].cls === 'hid') counts.hid++;
-            else counts[list[i].cls]++;
+        ctx.beginPath();
+        for (var gx = tx0; gx <= tx1; gx++) {
+            var xline = Math.round(L.mx + gx * s) + 0.5;
+            ctx.moveTo(xline, Math.max(0, L.my + ty0 * s));
+            ctx.lineTo(xline, Math.min(L.ch, L.my + ty1 * s));
         }
-        ctx.save();
-        ctx.beginPath(); ctx.rect(L.vx, L.vy, L.vw, L.vh); ctx.clip();
-        drawMarkers(ctx, L, list);
+        for (var gy = ty0; gy <= ty1; gy++) {
+            var yline = Math.round(L.my + gy * s) + 0.5;
+            ctx.moveTo(Math.max(0, L.mx + tx0 * s), yline);
+            ctx.lineTo(Math.min(L.cw, L.mx + tx1 * s), yline);
+        }
+        ctx.stroke();
+
+        // 2. 无法通行方块 + 方向通行边线（深藏青色）
+        var mask = b.passMask;
+        ctx.fillStyle = COL_BLOCK;
+        ctx.strokeStyle = COL_WALL;
+        var wallW = Math.max(1.5, Math.min(3, s * 0.14));
+        ctx.lineWidth = wallW;
+        ctx.beginPath();
+        for (var y = ty0; y < ty1; y++) {
+            for (var x = tx0; x < tx1; x++) {
+                var m = mask[y * w + x];
+                var px = L.mx + x * s, py = L.my + y * s;
+                if (m === 0) {
+                    ctx.fillRect(px, py, s + 0.25, s + 0.25);
+                } else {
+                    // bit0=下(2), bit1=左(4), bit2=右(6), bit3=上(8)
+                    if (!(m & 1)) { ctx.moveTo(px, py + s); ctx.lineTo(px + s, py + s); }
+                    if (!(m & 2)) { ctx.moveTo(px, py); ctx.lineTo(px, py + s); }
+                    if (!(m & 4)) { ctx.moveTo(px + s, py); ctx.lineTo(px + s, py + s); }
+                    if (!(m & 8)) { ctx.moveTo(px, py); ctx.lineTo(px + s, py); }
+                }
+            }
+        }
+        ctx.stroke();
         ctx.restore();
-        // 标题、控制按钮与图例（不透明）
-        MAPV.btn = {};
-        var y1 = L.headH * 0.28, y2 = L.headH * 0.72;
-        var xr = drawResetButton(ctx, L, L.cw - 5 * L.ui, y1);
-        var xCtl = drawStepper(ctx, L, xr - 5 * L.ui, y1, '缩放', Math.round(MAPV.zoom * 100) + '%', 'z');
-        var xOp = drawStepper(ctx, L, L.cw - 5 * L.ui, y2, '透明', Math.round(MAPV.opacity * 100) + '%', '');
-        var fs = Math.max(10, Math.round(12 * L.ui));
-        ctx.font = 'bold ' + fs + 'px "Microsoft YaHei",sans-serif';
+
+        // 3. 可能的隐藏路径（薄墙格子 + 穿墙事件，橙色方块，始终不透明）
+        var cells = b.hidCells || [], i;
+        ctx.fillStyle = COL_HID;
+        for (i = 0; i < cells.length; i++) {
+            var hc = cells[i];
+            if (hc.x < tx0 || hc.x >= tx1 || hc.y < ty0 || hc.y >= ty1) continue;
+            ctx.fillRect(L.mx + hc.x * s, L.my + hc.y * s, s, s);
+        }
+        var list = collectEvents();
+        for (i = 0; i < list.length; i++) {
+            if (list[i].cls !== 'hid') continue;
+            var he = list[i];
+            if (he.x < tx0 || he.x >= tx1 || he.y < ty0 || he.y >= ty1) continue;
+            ctx.save();
+            ctx.globalAlpha = he.active ? 0.92 : 0.45;
+            ctx.fillStyle = COL_HID;
+            ctx.fillRect(L.mx + he.x * s, L.my + he.y * s, s, s);
+            ctx.restore();
+        }
+
+        // 4. 玩家当前位置（绿色方块，始终不透明）
+        var plx = $gamePlayer.x, ply = $gamePlayer.y;
+        ctx.fillStyle = COL_PLAYER;
+        ctx.fillRect(L.mx + plx * s, L.my + ply * s, s, s);
+
+        // 5. 事件圆标 + 事件 ID 数字（普通事件=浅灰圆，传送点=浅灰圆+紫圈）
+        var r = Math.max(4, Math.min(s * 0.46, 13));
+        var showId = s >= 10;
+        var fs = Math.max(7, Math.floor(r * 1.12));
+        ctx.font = 'bold ' + fs + 'px "Microsoft YaHei",Arial,sans-serif';
+        ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#fff';
-        var title = mapTitle() + (b.phase === 'done' ? '' : '（图块加载中…）');
-        ctx.fillText(title, 6 * L.ui, y1, Math.max(20, xCtl - 12 * L.ui));
-        drawLegend(ctx, L, y2, counts, xOp - 6 * L.ui);
+        ['ev', 'hid', 'tp'].forEach(function(cls) {
+            for (var j = 0; j < list.length; j++) {
+                var it = list[j];
+                if (it.cls !== cls) continue;
+                var rx = (typeof it.rx === 'number') ? it.rx : it.x;
+                var ry = (typeof it.ry === 'number') ? it.ry : it.y;
+                if (rx + 1 < tx0 || rx > tx1 || ry + 1 < ty0 || ry > ty1) continue;
+                var cx = L.mx + (rx + 0.5) * s;
+                var cy = L.my + (ry + 0.5) * s;
+                ctx.save();
+                ctx.globalAlpha = it.active ? 1 : 0.6;
+                ctx.beginPath();
+                ctx.arc(cx, cy, r, 0, Math.PI * 2);
+                ctx.fillStyle = COL_EV_BG;
+                ctx.fill();
+                if (cls === 'tp') {
+                    ctx.lineWidth = Math.max(1.5, Math.min(2.6, s * 0.14));
+                    ctx.strokeStyle = COL_TP_RING;
+                    ctx.stroke();
+                } else {
+                    ctx.lineWidth = 0.8;
+                    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+                    ctx.stroke();
+                }
+                if (showId) {
+                    ctx.fillStyle = COL_EV_TXT;
+                    ctx.fillText(String(it.id), cx, cy + 0.5, r * 1.85);
+                }
+                ctx.restore();
+            }
+        });
+        ctx.textAlign = 'left';
+
+        // 6. 鼠标悬停格子白框（MTool 效果）
+        if (MAPV.hover) {
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.8;
+            ctx.strokeRect(L.mx + MAPV.hover.x * s + 0.9, L.my + MAPV.hover.y * s + 0.9, s - 1.8, s - 1.8);
+        }
+
+        // 7. 选中的事件/薄墙高亮白框
+        if (MAPV.sel !== null) {
+            var sx = null, sy = null;
+            if (MAPV.sel.charAt(0) === 'c') {
+                for (i = 0; i < cells.length; i++) {
+                    if (('c' + cells[i].x + '_' + cells[i].y) === MAPV.sel) { sx = cells[i].x; sy = cells[i].y; break; }
+                }
+            } else {
+                for (i = 0; i < list.length; i++) {
+                    if (list[i].key === MAPV.sel) { sx = list[i].x; sy = list[i].y; break; }
+                }
+            }
+            if (sx !== null) {
+                ctx.strokeStyle = '#fef08a';
+                ctx.lineWidth = 2.2;
+                ctx.strokeRect(L.mx + sx * s - 0.5, L.my + sy * s - 0.5, s + 1, s + 1);
+            }
+        }
+
+        // 8. 更新左下角 Pos 坐标
+        if (MAPV.posEl) {
+            var pxShow = MAPV.hover ? MAPV.hover.x : plx;
+            var pyShow = MAPV.hover ? MAPV.hover.y : ply;
+            var ptxt = 'Pos: ' + pxShow + ',' + pyShow;
+            if (ptxt !== MAPV.lastPosText) {
+                MAPV.lastPosText = ptxt;
+                MAPV.posEl.textContent = ptxt;
+            }
+        }
+
         MAPV.dirty = false;
         refreshInfo();
+        if (MAPV.tpOpen) refreshTpList(false);
     }
 
     function hideMap() {
@@ -1569,7 +1507,6 @@
         if (!rect) { hideMap(); return; }
         var key = $gameMap.mapId() + ':' + $gameMap.tilesetId() + ':' + $gameMap.width() + 'x' + $gameMap.height();
         if (!MAPV.base || MAPV.base.key !== key) startBase(key);
-        stepBase();
         applyLayout(rect);
         placeRoot(rect);
         if (!MAPV.shown) { MAPV.root.style.display = 'block'; MAPV.shown = true; MAPV.dirty = true; }
@@ -1590,7 +1527,6 @@
     };
 
     QSL.mapView = MAPV;
-    // [ ] 键：只在地图叠加层开着、并且正显示时才处理，其它时候不拦截这两个键
     QSL.opacityDown = function() {
         if (!MAPV.on || !MAPV.shown) return false;
         setMapOpacity(MAPV.opacity - 0.05, true);
@@ -1605,7 +1541,6 @@
         var scene = SceneManager._scene;
         if (!scene || !sceneIs(scene, Scene_Map) || !inGame()) {
             if (MAPV.on) {
-                // 地图叠加层是开着的（只是当前不在地图画面）：这时按键等于关闭它
                 MAPV.on = false; hideMap(); toast('地图已关闭');
                 return true;
             }
