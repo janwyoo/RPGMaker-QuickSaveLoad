@@ -4,7 +4,7 @@ A single-file plugin for RPG Maker MV / MZ games: hotkeys for quick save / load 
 
 **快捷存读档 + 地图叠加层插件（RPG Maker MV / MZ 通用）**。不需要打开编辑器，用安装脚本一键装进已有的游戏，装完直接启动游戏即可使用。当前版本 **v1.6.0**。
 
-![地图叠加层（黑色背景演示）](docs/01-map-default.png)
+![地图叠加层主界面](docs/01-map-main.jpg)
 
 > 演示图都是用一个自制的空白演示工程截的：游戏画面是纯黑，地图图块是自己画的简单图块，不含任何商业游戏的素材。
 
@@ -17,6 +17,7 @@ A single-file plugin for RPG Maker MV / MZ games: hotkeys for quick save / load 
   - 背景地图透明度可调，**只有背景网格和不可通行底色变透明，标记、标题栏、图例、详情框始终不透明**。
   - 窗口可以拖动，地图可以缩放、平移；位置、缩放、透明度都会记住。
   - 左下角显示坐标和本图传送点列表，右下角显示图例与大小滑块；点击标记查看类别、名字、ID、坐标、触发方式、每页出现条件和传送目的地等详情。
+  - 双击任意格可直接传送；事件详情可临时消除 / 恢复事件、打开事件解释器并切换相关开关 / 独立开关。事件解释器可分页查看事件指令，支持一键触发当前页、复制文本，或对场所移动指令直接跳转。
 
 ## 默认热键
 
@@ -32,7 +33,7 @@ A single-file plugin for RPG Maker MV / MZ games: hotkeys for quick save / load 
 
 在对应界面里再按一次同一个键可退出。
 
-改键：编辑游戏 `js\plugins.js` 里 `QuickSaveLoad` 那一行的 `SaveKey` / `LoadKey` / `MenuKey` / `ItemKey` / `VictoryKey` / `MapKey`（可填 `F1`~`F12`、`A`~`Z`、`0`~`9`）。`MapOpacity` 只是地图透明度的初始值（0.2~1，默认 0.65），游戏里调过之后以调过的为准。
+改键：编辑游戏 `js\plugins.js` 里 `QuickSaveLoad` 那一行的 `SaveKey` / `LoadKey` / `MenuKey` / `ItemKey` / `VictoryKey` / `MapKey`（可填 `F1`~`F12`、`A`~`Z`、`0`~`9`）。`MapOpacity` 只是地图透明度的初始值（0.2~1，默认 1，即完全不透明），游戏里调过之后以调过的为准。
 
 不要用 `F2`（帧率）、`F3`（画面拉伸）、`F4`（全屏）、`F5`（刷新）、`F8`（开发者工具）、`F9`（调试菜单）、`F12`，也不要用 `Q`、`W`、`X`、`Z`（游戏方向/确认/取消的默认键）。
 
@@ -68,30 +69,24 @@ A single-file plugin for RPG Maker MV / MZ games: hotkeys for quick save / load 
 | 缩放 | 拖动右下角「大小」滑块（6px~36px，默认 16px），或在地图上滚动滚轮 |
 | 平移 | 地图内容超出窗口时，在地图内容上按住左键拖动 |
 | 看坐标 / 传送点 | 左下角显示悬停格或玩家坐标；点击传送点列表可定位并查看详情 |
-| 看详情 | 点事件圆标或橙色隐藏格；点空白处关闭 |
+| 直接传送 | 双击地图上的任意格；若该格不可通行会提示，但仍会传送 |
+| 看详情 | 点事件圆标或橙色隐藏格；可切换相关开关、临时消除事件或打开事件解释器；点空白处关闭 |
 
 叠加层范围内的点击只用来查看，不会传给游戏；叠加层以外的点击照常。进入战斗、菜单、存档界面时会自动隐藏，回到地图后继续显示。
 
 ### 演示图
 
-当前仓库中的以下演示图仍展示 v1.5.0 的旧外观；新版截图补齐后再替换。v1.6.0 已改为 MTool 风格网格、浅灰事件圆标和紫色传送点标记。
+地图主界面：
 
-低透明度：背景地图变淡，标记依然清晰。
+![地图主界面](docs/01-map-main.jpg)
 
-![低透明度](docs/02-low-opacity.png)
+事件详情、开关控制与事件解释器：
 
-点橙色圆点查看详情 / 点紫色传送点查看详情：
+![事件详情与开关控制](docs/02-event-details-switches.jpg)
 
-![隐藏路径详情](docs/03-detail-hidden-path.png)
-![传送点详情](docs/04-detail-teleport.png)
+传送点列表与快速传送：
 
-拖动窗口（这里同时调低了透明度）：
-
-![拖动窗口](docs/05-dragged-window.png)
-
-放大后：
-
-![放大](docs/06-zoomed-in.png)
+![传送点列表](docs/03-teleport-list.jpg)
 
 ## 安装
 

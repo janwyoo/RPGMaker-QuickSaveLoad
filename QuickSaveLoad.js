@@ -497,16 +497,18 @@
     MAPV.tileSize = loadTileSize();
     MAPV.winPos = loadWinPos();
 
-    // MTool 风格不透明高对比度配色
-    var COL_BG_TINT = '#0d5c78';
-    var COL_GRID    = 'rgba(215, 245, 255, 0.34)';
-    var COL_BLOCK   = '#0a162e';
-    var COL_WALL    = '#0a162e';
-    var COL_PLAYER  = '#18d434';
+    // MTool 风格不透明高对比度配色（与 MTool 实机配色对齐）
+    var COL_BG_TINT = '#147f9e';
+    var COL_GRID    = 'rgba(255, 255, 255, 0.22)';
+    var COL_BLOCK   = '#142544';
+    var COL_WALL    = '#0d1e3b';
+    var COL_PLAYER  = '#14e82a';
+    var COL_PLAYER_FILL = 'rgba(20, 232, 42, 0.36)';
     var COL_HID     = '#ff8c00';
-    var COL_EV_BG   = '#f1f5f9';
-    var COL_EV_TXT  = '#0f172a';
-    var COL_TP_RING = '#a855f7';
+    var COL_EV_BG   = '#e2e8f0';
+    var COL_EV_INACT = '#cfd8e3';
+    var COL_EV_TXT  = '#111827';
+    var COL_TP_RING = '#b14eff';
 
     function mapTitle() {
         var id = $gameMap.mapId(), n = '';
@@ -718,6 +720,7 @@
         }, false);
 
         cv.addEventListener('click', onMapClick, false);
+        cv.addEventListener('dblclick', onMapDblClick, false);
         cv.addEventListener('wheel', function(e) {
             var d = e.deltaY || e.deltaX;
             if (d) {
@@ -761,7 +764,6 @@
         }, false);
         window.addEventListener('mousemove', onDragMove, true);
         window.addEventListener('mouseup', onDragEnd, true);
-        info.addEventListener('click', function() { selectEvent(null); }, false);
 
         document.body.appendChild(root);
         MAPV.root = root; MAPV.win = win; MAPV.dragBar = dragBar; MAPV.hdrTitle = hdrTitle;
@@ -1144,23 +1146,473 @@
         }
     }
 
+    function doTransfer(mapId, x, y, label) {
+        try {
+            if (!inGame()) return false;
+            if ($gameMap.isEventRunning && $gameMap.isEventRunning()) {
+                toast('事件进行中，请稍后再传送');
+                buzzer();
+                return false;
+            }
+            var curMap = $gameMap.mapId();
+            var dir = ($gamePlayer.direction && $gamePlayer.direction()) || 2;
+            $gamePlayer.reserveTransfer(mapId, x, y, dir, 0);
+            var blocked = '';
+            if (mapId === curMap && MAPV.base && MAPV.base.passMask) {
+                if (x >= 0 && y >= 0 && x < MAPV.base.w && y < MAPV.base.h && MAPV.base.passMask[y * MAPV.base.w + x] === 0) {
+                    blocked = '（该格不可通行）';
+                }
+            }
+            toast((label || ('已传送到 ' + (mapId === curMap ? '本图' : '地图 ' + mapId) + ' (' + x + ', ' + y + ')')) + blocked);
+            MAPV.dirty = true;
+            return true;
+        } catch (err) {
+            console.error('[QuickSaveLoad] 传送失败', err);
+            toast('传送失败');
+            return false;
+        }
+    }
+
+    function resolveTpTarget(tp) {
+        if (!tp) return null;
+        if (tp.byVar) {
+            return {
+                mapId: $gameVariables.value(tp.mapId) || 0,
+                x: $gameVariables.value(tp.x) || 0,
+                y: $gameVariables.value(tp.y) || 0
+            };
+        }
+        return { mapId: tp.mapId, x: tp.x, y: tp.y };
+    }
+
+    function onMapDblClick(e) {
+        try {
+            if (!MAPV.lay || !MAPV.base) return;
+            var p = localXY(e), L = MAPV.lay;
+            var tx = Math.floor((p.x - L.mx) / L.s);
+            var ty = Math.floor((p.y - L.my) / L.s);
+            if (tx < 0 || ty < 0 || tx >= MAPV.base.w || ty >= MAPV.base.h) return;
+            doTransfer($gameMap.mapId(), tx, ty);
+        } catch (err) {
+            console.error('[QuickSaveLoad] 双击传送失败', err);
+        }
+    }
+
+    function makeMiniBtn(text, bg, fg, onClick) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = text;
+        b.style.cssText = 'cursor:pointer;padding:2px 8px;font-size:11px;line-height:1.35;color:' + (fg || '#fff') + ';' +
+            'background:' + (bg || '#1a617d') + ';border:1px solid rgba(255,255,255,0.38);border-radius:3px;' +
+            'font-family:inherit;white-space:nowrap;flex-shrink:0;';
+        b.addEventListener('mousedown', stopEv, false);
+        b.addEventListener('click', function(e) {
+            stopEv(e);
+            onClick(e);
+        }, false);
+        return b;
+    }
+
+    function collectEventSwitches(item) {
+        var out = [], seen = {}, ev = item.ev, pages = (item.d && item.d.pages) || [];
+        var mapId = $gameMap.mapId();
+        for (var i = 0; i < pages.length; i++) {
+            var c = (pages[i] && pages[i].conditions) || {};
+            if (c.switch1Valid && c.switch1Id) {
+                var k1 = 'sw:' + c.switch1Id;
+                if (!seen[k1]) {
+                    seen[k1] = true;
+                    out.push({ type: 'sw', id: c.switch1Id, label: '开关#' + c.switch1Id + nameOf($dataSystem.switches, c.switch1Id), value: !!$gameSwitches.value(c.switch1Id) });
+                }
+            }
+            if (c.switch2Valid && c.switch2Id) {
+                var k2 = 'sw:' + c.switch2Id;
+                if (!seen[k2]) {
+                    seen[k2] = true;
+                    out.push({ type: 'sw', id: c.switch2Id, label: '开关#' + c.switch2Id + nameOf($dataSystem.switches, c.switch2Id), value: !!$gameSwitches.value(c.switch2Id) });
+                }
+            }
+            if (c.selfSwitchValid && c.selfSwitchCh) {
+                var ks = 'self:' + c.selfSwitchCh;
+                if (!seen[ks]) {
+                    seen[ks] = true;
+                    out.push({ type: 'self', ch: c.selfSwitchCh, label: '独立开关 ' + c.selfSwitchCh, value: !!$gameSelfSwitches.value([mapId, ev.eventId(), c.selfSwitchCh]) });
+                }
+            }
+        }
+        return out;
+    }
+
+    //---- MTool 风格事件解释器 ------------------------------------------------
+    var INTERP_WIN = null;
+
+    function formatCond(p) {
+        if (!p || !p.length) return '条件';
+        var t = p[0];
+        if (t === 0) return '开关#' + p[1] + nameOf($dataSystem.switches, p[1]) + ' 为 ' + (p[2] === 0 ? 'ON' : 'OFF');
+        if (t === 1) {
+            var op = ['=', '≥', '≤', '>', '<', '≠'][p[4]] || '?';
+            var rhs = p[2] === 0 ? p[3] : ('变量#' + p[3] + nameOf($dataSystem.variables, p[3]));
+            return '变量#' + p[1] + nameOf($dataSystem.variables, p[1]) + ' ' + op + ' ' + rhs;
+        }
+        if (t === 2) return '独立开关 ' + p[1] + ' 为 ' + (p[2] === 0 ? 'ON' : 'OFF');
+        if (t === 3) return '计时器 ' + (p[2] === 0 ? '≥' : '≤') + ' ' + p[1] + '秒';
+        if (t === 4) return '角色#' + p[1] + nameOf($dataActors, p[1]);
+        if (t === 7) return '金币 ' + ['≥', '≤', '<'][p[2]] + ' ' + p[1];
+        if (t === 8) return '持有物品' + nameOf($dataItems, p[1]);
+        if (t === 9) return '持有武器' + nameOf($dataWeapons, p[1]);
+        if (t === 10) return '持有防具' + nameOf($dataArmors, p[1]);
+        if (t === 11) return '按下按键 ' + p[1];
+        if (t === 12) return '脚本: ' + String(p[1] || '');
+        return '条件(类型 ' + t + ')';
+    }
+
+    function formatCmd(c) {
+        if (!c || c.code === 0) return null;
+        var p = c.parameters || [], code = c.code;
+        if (code === 101) return { col: '#93c5fd', txt: '◆ 显示文字' + (p[0] ? ' [' + p[0] + ']' : '') };
+        if (code === 401) return { col: '#f8fafc', txt: '  「' + String(p[0] || '') + '」' };
+        if (code === 102) return { col: '#93c5fd', txt: '◆ 显示选项: ' + (p[0] || []).join(' / ') };
+        if (code === 402) return { col: '#fde68a', txt: '：选项「' + (p[1] || '') + '」' };
+        if (code === 403) return { col: '#fde68a', txt: '：取消选项' };
+        if (code === 404) return { col: '#94a3b8', txt: '：选项结束' };
+        if (code === 103) return { col: '#93c5fd', txt: '◆ 数值输入 → 变量#' + p[0] };
+        if (code === 104) return { col: '#93c5fd', txt: '◆ 物品选择 → 变量#' + p[0] };
+        if (code === 108 || code === 408) return { col: '#6ee7b7', txt: '# ' + String(p[0] || '') };
+        if (code === 111) return { col: '#fbbf24', txt: '◆ 如果: ' + formatCond(p) };
+        if (code === 411) return { col: '#fbbf24', txt: '：否则' };
+        if (code === 412) return { col: '#94a3b8', txt: '：条件结束' };
+        if (code === 112) return { col: '#c084fc', txt: '◆ 循环开始' };
+        if (code === 413) return { col: '#94a3b8', txt: '：循环重复' };
+        if (code === 113) return { col: '#c084fc', txt: '◆ 跳出循环' };
+        if (code === 115) return { col: '#f87171', txt: '◆ 中断事件处理' };
+        if (code === 117) {
+            var ce = (typeof $dataCommonEvents !== 'undefined' && $dataCommonEvents && $dataCommonEvents[p[0]]) || null;
+            return { col: '#38bdf8', txt: '◆ 公共事件 #' + p[0] + (ce && ce.name ? '「' + ce.name + '」' : '') };
+        }
+        if (code === 118) return { col: '#a5b4fc', txt: '◆ 标签: ' + p[0] };
+        if (code === 119) return { col: '#a5b4fc', txt: '◆ 跳转到标签: ' + p[0] };
+        if (code === 121) {
+            var r1 = p[0] === p[1] ? ('#' + p[0] + nameOf($dataSystem.switches, p[0])) : ('#' + p[0] + '~#' + p[1]);
+            return { col: '#86efac', txt: '◆ 开关操作: ' + r1 + ' = ' + (p[2] === 0 ? 'ON' : 'OFF') };
+        }
+        if (code === 122) {
+            var r2 = p[0] === p[1] ? ('#' + p[0] + nameOf($dataSystem.variables, p[0])) : ('#' + p[0] + '~#' + p[1]);
+            var vop = ['=', '+=', '-=', '*=', '/=', '%='][p[2]] || '=';
+            var vrhs = p[3] === 0 ? p[4] : (p[3] === 1 ? ('变量#' + p[4]) : (p[3] === 2 ? ('随机 ' + p[4] + '~' + p[5]) : String(p[4] || '')));
+            return { col: '#86efac', txt: '◆ 变量操作: ' + r2 + ' ' + vop + ' ' + vrhs };
+        }
+        if (code === 123) return { col: '#86efac', txt: '◆ 独立开关: ' + p[0] + ' = ' + (p[1] === 0 ? 'ON' : 'OFF') };
+        if (code === 125) return { col: '#fcd34d', txt: '◆ 金币 ' + (p[0] === 0 ? '+' : '-') + ' ' + (p[1] === 0 ? p[2] : ('变量#' + p[2])) };
+        if (code === 126) return { col: '#fcd34d', txt: '◆ 物品' + nameOf($dataItems, p[0]) + ' ' + (p[1] === 0 ? '+' : '-') + ' ' + (p[2] === 0 ? p[3] : ('变量#' + p[3])) };
+        if (code === 127) return { col: '#fcd34d', txt: '◆ 武器' + nameOf($dataWeapons, p[0]) + ' ' + (p[1] === 0 ? '+' : '-') + ' ' + (p[2] === 0 ? p[3] : ('变量#' + p[3])) };
+        if (code === 128) return { col: '#fcd34d', txt: '◆ 防具' + nameOf($dataArmors, p[0]) + ' ' + (p[1] === 0 ? '+' : '-') + ' ' + (p[2] === 0 ? p[3] : ('变量#' + p[3])) };
+        if (code === 129) return { col: '#fcd34d', txt: '◆ 队员 ' + (p[1] === 0 ? '加入' : '离队') + ': 角色#' + p[0] + nameOf($dataActors, p[0]) };
+        if (code === 201) {
+            var tp = { byVar: p[0] === 1, mapId: p[1], x: p[2], y: p[3] };
+            var desc = tp.byVar
+                ? ('变量地图#' + tp.mapId + ' (' + 'X#' + tp.x + ', Y#' + tp.y + ')')
+                : ('地图 ' + tp.mapId + mapNameOf(tp.mapId) + ' (' + tp.x + ', ' + tp.y + ')');
+            return { col: '#d8b4fe', txt: '◆ 场所移动 → ' + desc, tp: tp };
+        }
+        if (code === 205) {
+            var who = p[0] === -1 ? '玩家' : (p[0] === 0 ? '本事件' : ('事件#' + p[0]));
+            var acts = [];
+            if (p[1] && p[1].list) {
+                for (var k = 0; k < p[1].list.length; k++) {
+                    var mc = p[1].list[k] && p[1].list[k].code;
+                    if (mc === 37) acts.push('穿墙ON');
+                    else if (mc === 38) acts.push('穿墙OFF');
+                    else if (mc === 39) acts.push('透明ON');
+                    else if (mc === 40) acts.push('透明OFF');
+                }
+            }
+            return { col: '#fdba74', txt: '◆ 移动路线 (' + who + ')' + (acts.length ? ' [' + acts.join(', ') + ']' : '') };
+        }
+        if (code === 214) return { col: '#fca5a5', txt: '◆ 暂时消除事件' };
+        if (code === 221) return { col: '#cbd5e1', txt: '◆ 画面淡出' };
+        if (code === 222) return { col: '#cbd5e1', txt: '◆ 画面淡入' };
+        if (code === 230) return { col: '#cbd5e1', txt: '◆ 等待 ' + p[0] + ' 帧' };
+        if (code === 231) return { col: '#cbd5e1', txt: '◆ 显示图片 #' + p[0] + (p[1] ? '「' + p[1] + '」' : '') };
+        if (code === 241) return { col: '#cbd5e1', txt: '◆ 播放BGM: ' + ((p[0] && p[0].name) || '') };
+        if (code === 250) return { col: '#cbd5e1', txt: '◆ 播放SE: ' + ((p[0] && p[0].name) || '') };
+        if (code === 301) return { col: '#f87171', txt: '◆ 战斗处理 (敌群#' + (p[1] || p[0]) + ')' };
+        if (code === 302) return { col: '#fcd34d', txt: '◆ 商店处理' };
+        if (code === 355 || code === 655) return { col: '#67e8f9', txt: (code === 355 ? '◆ 脚本: ' : '        ') + String(p[0] || '') };
+        if (code === 356) return { col: '#f9a8d4', txt: '◆ 插件指令: ' + String(p[0] || '') };
+        if (code === 357) return { col: '#f9a8d4', txt: '◆ 插件指令: ' + p[0] + ' :: ' + p[1] };
+        if (code === 505 || code === 601 || code === 602 || code === 603 || code === 604) return null;
+        return { col: '#94a3b8', txt: '◆ 指令 #' + code };
+    }
+
+    function openEventInterpreter(item, pageIdx) {
+        if (!item || !item.d || !document.body) return;
+        if (!INTERP_WIN) {
+            var win = document.createElement('div');
+            win.id = 'qsl-ev-interp';
+            win.style.cssText = 'position:fixed;left:80px;top:60px;width:540px;max-width:92vw;height:440px;max-height:86vh;' +
+                'z-index:99995;display:none;flex-direction:column;background:#082433;color:#e2f1f8;' +
+                'border:1.5px solid rgba(155,228,255,0.75);border-radius:6px;box-shadow:0 8px 28px rgba(0,0,0,0.65);' +
+                'font-family:"Microsoft YaHei","PingFang SC",Consolas,monospace;user-select:text;';
+            bindUiBlocker(win);
+
+            var hdr = document.createElement('div');
+            hdr.style.cssText = 'padding:6px 10px;background:#0b3a4f;border-bottom:1px solid rgba(155,228,255,0.35);' +
+                'display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:move;user-select:none;border-radius:5px 5px 0 0;';
+            var title = document.createElement('span');
+            title.style.cssText = 'font-size:12px;font-weight:bold;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            var hBtns = document.createElement('div');
+            hBtns.style.cssText = 'display:flex;align-items:center;gap:6px;flex-shrink:0;';
+            var runBtn = makeMiniBtn('触发此页', '#15803d', '#fff', function() {
+                var st = INTERP_WIN._state;
+                if (!st || !st.page || !st.page.list) return;
+                if ($gameMap.isEventRunning && $gameMap.isEventRunning()) {
+                    toast('当前已有事件在执行中');
+                    return;
+                }
+                try {
+                    $gameMap._interpreter.setup(st.page.list, st.item.id);
+                    toast('已触发事件 #' + st.item.id + ' 第' + (st.pi + 1) + '页');
+                } catch (err) {
+                    console.error('[QuickSaveLoad] 触发事件失败', err);
+                    toast('触发失败');
+                }
+            });
+            var copyBtn = makeMiniBtn('复制文本', '#0e7490', '#fff', function() {
+                var st = INTERP_WIN._state;
+                if (!st || !st.plain) return;
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        navigator.clipboard.writeText(st.plain);
+                    }
+                    toast('已复制当前页指令文本');
+                } catch (e) { toast('复制失败'); }
+            });
+            var closeX = document.createElement('span');
+            closeX.textContent = '×';
+            closeX.style.cssText = 'cursor:pointer;font-size:17px;line-height:1;padding:0 4px;opacity:0.85;';
+            closeX.addEventListener('mousedown', stopEv, false);
+            closeX.addEventListener('click', function() { win.style.display = 'none'; }, false);
+            hBtns.appendChild(runBtn);
+            hBtns.appendChild(copyBtn);
+            hBtns.appendChild(closeX);
+            hdr.appendChild(title);
+            hdr.appendChild(hBtns);
+
+            // 拖动标题栏
+            var dr = null;
+            hdr.addEventListener('mousedown', function(e) {
+                if (e.button !== 0 || e.target === runBtn || e.target === copyBtn || e.target === closeX) return;
+                var r = win.getBoundingClientRect();
+                dr = { sx: e.clientX, sy: e.clientY, ox: r.left, oy: r.top };
+                e.preventDefault();
+            }, false);
+            window.addEventListener('mousemove', function(e) {
+                if (!dr) return;
+                var x = Math.max(0, Math.min(window.innerWidth - 120, dr.ox + e.clientX - dr.sx));
+                var y = Math.max(0, Math.min(window.innerHeight - 60, dr.oy + e.clientY - dr.sy));
+                win.style.left = Math.round(x) + 'px';
+                win.style.top = Math.round(y) + 'px';
+            }, true);
+            window.addEventListener('mouseup', function() { dr = null; }, true);
+
+            var tabs = document.createElement('div');
+            tabs.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;padding:6px 10px;background:#0a2d3e;border-bottom:1px solid rgba(155,228,255,0.2);user-select:none;';
+            var meta = document.createElement('div');
+            meta.style.cssText = 'padding:5px 10px;font-size:11px;color:#a5d8ea;background:#07202d;border-bottom:1px solid rgba(155,228,255,0.16);';
+            var listEl = document.createElement('div');
+            listEl.style.cssText = 'flex:1;overflow-y:auto;padding:6px 10px;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-all;';
+
+            win.appendChild(hdr);
+            win.appendChild(tabs);
+            win.appendChild(meta);
+            win.appendChild(listEl);
+            document.body.appendChild(win);
+            INTERP_WIN = { win: win, title: title, tabs: tabs, meta: meta, listEl: listEl, _state: null };
+        }
+
+        var pages = item.d.pages || [];
+        var pi = Math.max(0, Math.min(pages.length - 1, pageIdx || 0));
+        var curActive = item.active ? item.ev._pageIndex : -1;
+        INTERP_WIN.title.textContent = '事件解释器 - #' + item.id + (item.d.name ? '「' + item.d.name + '」' : '') + ' (' + item.x + ', ' + item.y + ')';
+
+        INTERP_WIN.tabs.innerHTML = '';
+        for (var i = 0; i < pages.length; i++) {
+            (function(idx) {
+                var isSel = idx === pi;
+                var tb = makeMiniBtn('第' + (idx + 1) + '页' + (idx === curActive ? ' ◀' : ''), isSel ? '#0284c7' : '#164e63', '#fff', function() {
+                    openEventInterpreter(item, idx);
+                });
+                tb.style.opacity = isSel ? '1' : '0.82';
+                INTERP_WIN.tabs.appendChild(tb);
+            })(i);
+        }
+
+        var page = pages[pi];
+        if (!page) {
+            INTERP_WIN.meta.textContent = '无页面数据';
+            INTERP_WIN.listEl.textContent = '';
+            INTERP_WIN.win.style.display = 'flex';
+            return;
+        }
+        var why = pageCheck(item.ev, page);
+        var trig = TRIGGERS[page.trigger] || '未知';
+        INTERP_WIN.meta.textContent = '触发：' + trig + '    出现条件：' + (why.length ? '✗ ' + why.join('；') : '✓ 满足');
+
+        INTERP_WIN.listEl.innerHTML = '';
+        var cmds = page.list || [], plainLines = [];
+        for (var j = 0; j < cmds.length; j++) {
+            var c = cmds[j];
+            var f = formatCmd(c);
+            if (!f) continue;
+            var ind = '';
+            var d = Math.max(0, c.indent || 0);
+            for (var sp = 0; sp < d; sp++) ind += '  ';
+            plainLines.push(ind + f.txt);
+
+            var row = document.createElement('div');
+            row.style.cssText = 'display:flex;align-items:center;gap:6px;padding:1px 0;color:' + f.col + ';';
+            var span = document.createElement('span');
+            span.textContent = ind + f.txt;
+            span.style.flex = '1';
+            row.appendChild(span);
+            if (f.tp) {
+                (function(tp) {
+                    row.appendChild(makeMiniBtn('直达', '#7e22ce', '#fff', function() {
+                        var dst = resolveTpTarget(tp);
+                        if (!dst || !dst.mapId) { toast('无法解析传送目的地'); return; }
+                        doTransfer(dst.mapId, dst.x, dst.y);
+                    }));
+                })(f.tp);
+            }
+            INTERP_WIN.listEl.appendChild(row);
+        }
+        if (!plainLines.length) {
+            INTERP_WIN.listEl.textContent = '（该页没有任何事件指令）';
+        }
+        INTERP_WIN._state = { item: item, pi: pi, page: page, plain: plainLines.join('\n') };
+        INTERP_WIN.win.style.display = 'flex';
+    }
+
     function refreshInfo() {
         if (!MAPV.info) return;
-        if (MAPV.sel === null) { MAPV.info.style.display = 'none'; return; }
-        var text = null, i;
+        if (MAPV.sel === null) { MAPV.info.style.display = 'none'; MAPV.infoSig = ''; return; }
+        var text = null, i, item = null, cell = null;
         if (MAPV.sel.charAt(0) === 'c') {
             var cells = (MAPV.base && MAPV.base.hidCells) || [];
-            for (i = 0; i < cells.length; i++) if (('c' + cells[i].x + '_' + cells[i].y) === MAPV.sel) { text = describeCell(cells[i]); break; }
+            for (i = 0; i < cells.length; i++) {
+                if (('c' + cells[i].x + '_' + cells[i].y) === MAPV.sel) { cell = cells[i]; text = describeCell(cell); break; }
+            }
         } else {
-            for (i = 0; i < MAPV.events.length; i++) if (MAPV.events[i].key === MAPV.sel) { text = describeEvent(MAPV.events[i]); break; }
+            for (i = 0; i < MAPV.events.length; i++) {
+                if (MAPV.events[i].key === MAPV.sel) { item = MAPV.events[i]; text = describeEvent(item); break; }
+            }
         }
         if (text === null) { selectEvent(null); return; }
         if (MAPV.selIds && MAPV.selIds.indexOf(',') >= 0) {
             text += '\n（附近有 ' + MAPV.selIds.split(',').length + ' 个标记，再点一次切换）';
         }
-        if (text !== MAPV.infoText) {
+        var swList = item ? collectEventSwitches(item) : [];
+        var sig = MAPV.sel + '|' + text + '|' + (item ? (item.ev._erased ? 'E1' : 'E0') : 'C') + '|' +
+            swList.map(function(s) { return (s.type === 'sw' ? s.id : s.ch) + ':' + (s.value ? 1 : 0); }).join(',');
+        if (sig !== MAPV.infoSig) {
+            MAPV.infoSig = sig;
             MAPV.infoText = text;
-            MAPV.info.textContent = text;
+            var box = MAPV.info;
+            box.innerHTML = '';
+            box.style.pointerEvents = 'auto';
+
+            // 标题行 + 关闭按钮
+            var hdr = document.createElement('div');
+            hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:5px;margin-bottom:5px;border-bottom:1px solid rgba(155,228,255,0.28);font-weight:bold;';
+            var hTitle = document.createElement('span');
+            hTitle.textContent = item ? ('事件 #' + item.id + (item.d.name ? '「' + item.d.name + '」' : '')) : ('隐藏路径 (' + cell.x + ', ' + cell.y + ')');
+            var closeBtn = document.createElement('span');
+            closeBtn.textContent = '×';
+            closeBtn.title = '关闭';
+            closeBtn.style.cssText = 'cursor:pointer;font-size:16px;line-height:1;padding:0 3px;opacity:0.85;';
+            closeBtn.addEventListener('mousedown', stopEv, false);
+            closeBtn.addEventListener('click', function(e) { stopEv(e); selectEvent(null); }, false);
+            hdr.appendChild(hTitle);
+            hdr.appendChild(closeBtn);
+            box.appendChild(hdr);
+
+            // 快捷操作按钮行：传送 / 消除或恢复 / 直达目的地
+            var act = document.createElement('div');
+            act.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;';
+            var tx = item ? item.x : cell.x, ty = item ? item.y : cell.y;
+            act.appendChild(makeMiniBtn('传送到此格', '#0e7490', '#fff', function() {
+                doTransfer($gameMap.mapId(), tx, ty);
+            }));
+            if (item) {
+                var erased = !!item.ev._erased;
+                act.appendChild(makeMiniBtn(erased ? '恢复事件' : '临时消除事件', erased ? '#15803d' : '#9a3412', '#fff', function() {
+                    item.ev._erased = !item.ev._erased;
+                    if (item.ev.refresh) item.ev.refresh();
+                    if ($gameMap.requestRefresh) $gameMap.requestRefresh();
+                    MAPV.infoSig = '';
+                    MAPV.dirty = true;
+                    toast(item.ev._erased ? ('已临时消除事件 #' + item.id) : ('已恢复事件 #' + item.id));
+                    refreshInfo();
+                }));
+                act.appendChild(makeMiniBtn('事件解释器', '#1d4ed8', '#fff', function() {
+                    openEventInterpreter(item, item.active ? item.ev._pageIndex : 0);
+                }));
+                var tps = (item.an && item.an.tps) || [];
+                var maxTp = Math.min(tps.length, 4);
+                for (var t = 0; t < maxTp; t++) {
+                    (function(tp, idx) {
+                        var btnLabel = tps.length > 1 ? ('直达#' + (idx + 1)) : '直达目的地';
+                        act.appendChild(makeMiniBtn(btnLabel, '#7e22ce', '#fff', function() {
+                            var dst = resolveTpTarget(tp);
+                            if (!dst || !dst.mapId) { toast('无法解析传送目的地'); return; }
+                            doTransfer(dst.mapId, dst.x, dst.y);
+                        }));
+                    })(tps[t], t);
+                }
+            }
+            box.appendChild(act);
+
+            // 游戏内开关控制（仅当事件条件引用了开关/独立开关时显示）
+            if (item && swList.length) {
+                var swBox = document.createElement('div');
+                swBox.style.cssText = 'margin-bottom:6px;padding:5px 7px;background:rgba(255,255,255,0.06);border:1px solid rgba(155,228,255,0.22);border-radius:4px;display:flex;flex-direction:column;gap:4px;';
+                var swHdr = document.createElement('div');
+                swHdr.style.cssText = 'font-size:11px;color:#9fdcf2;font-weight:bold;';
+                swHdr.textContent = '开关控制（直接修改当前游戏状态）';
+                swBox.appendChild(swHdr);
+                swList.forEach(function(sw) {
+                    var row = document.createElement('div');
+                    row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;';
+                    var lb = document.createElement('span');
+                    lb.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+                    lb.textContent = sw.label;
+                    var tg = makeMiniBtn(sw.value ? 'ON' : 'OFF', sw.value ? '#16a34a' : '#475569', '#fff', function() {
+                        var next = !sw.value;
+                        if (sw.type === 'sw') {
+                            $gameSwitches.setValue(sw.id, next);
+                        } else {
+                            $gameSelfSwitches.setValue([$gameMap.mapId(), item.ev.eventId(), sw.ch], next);
+                        }
+                        if ($gameMap.requestRefresh) $gameMap.requestRefresh();
+                        if (item.ev.refresh) item.ev.refresh();
+                        MAPV.infoSig = '';
+                        MAPV.dirty = true;
+                        refreshInfo();
+                    });
+                    tg.style.minWidth = '42px';
+                    row.appendChild(lb);
+                    row.appendChild(tg);
+                    swBox.appendChild(row);
+                });
+                box.appendChild(swBox);
+            }
+
+            // 详情文本
+            var body = document.createElement('div');
+            body.style.cssText = 'white-space:pre-wrap;word-break:break-all;font-size:11.5px;line-height:1.45;';
+            body.textContent = text;
+            box.appendChild(body);
         }
         MAPV.info.style.display = 'block';
         placeInfo();
@@ -1215,19 +1667,36 @@
         }
         list.forEach(function(it) {
             var row = document.createElement('div');
-            row.style.cssText = 'padding:5px 10px;cursor:pointer;display:flex;flex-direction:column;gap:2px;border-bottom:1px solid rgba(255,255,255,0.08);';
+            row.style.cssText = 'padding:5px 10px;cursor:pointer;display:flex;flex-direction:column;gap:3px;border-bottom:1px solid rgba(255,255,255,0.08);';
             row.addEventListener('mouseenter', function() { row.style.background = 'rgba(255,255,255,0.12)'; }, false);
             row.addEventListener('mouseleave', function() { row.style.background = 'transparent'; }, false);
             var top = document.createElement('div');
-            top.style.cssText = 'display:flex;align-items:center;gap:6px;';
+            top.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;';
+            var left = document.createElement('div');
+            left.style.cssText = 'display:flex;align-items:center;gap:6px;min-width:0;';
             var badge = document.createElement('span');
             badge.textContent = String(it.id);
-            badge.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 3px;' +
+            badge.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 3px;flex-shrink:0;' +
                 'border-radius:50%;background:' + COL_EV_BG + ';color:' + COL_EV_TXT + ';border:2px solid ' + COL_TP_RING + ';font-size:10px;font-weight:bold;';
             var nm = document.createElement('span');
             nm.textContent = (it.d.name || '传送点') + ' (' + it.x + ',' + it.y + ')' + (it.active ? '' : ' [未出现]');
-            nm.style.cssText = 'font-weight:bold;opacity:' + (it.active ? '1' : '0.65') + ';';
-            top.appendChild(badge); top.appendChild(nm);
+            nm.style.cssText = 'font-weight:bold;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:' + (it.active ? '1' : '0.65') + ';';
+            left.appendChild(badge); left.appendChild(nm);
+
+            var btns = document.createElement('div');
+            btns.style.cssText = 'display:flex;gap:4px;flex-shrink:0;';
+            btns.appendChild(makeMiniBtn('到此', '#0e7490', '#fff', function() {
+                doTransfer($gameMap.mapId(), it.x, it.y);
+            }));
+            if (it.an.tps.length) {
+                btns.appendChild(makeMiniBtn('直达', '#7e22ce', '#fff', function() {
+                    var dst = resolveTpTarget(it.an.tps[0]);
+                    if (!dst || !dst.mapId) { toast('无法解析传送目的地'); return; }
+                    doTransfer(dst.mapId, dst.x, dst.y);
+                }));
+            }
+            top.appendChild(left);
+            top.appendChild(btns);
             row.appendChild(top);
             if (it.an.tps.length) {
                 var dst = document.createElement('div');
@@ -1236,7 +1705,7 @@
                 row.appendChild(dst);
             }
             row.addEventListener('click', function() {
-                MAPV.sel = it.key; MAPV.selIds = it.key; MAPV.selIdx = 0; MAPV.infoText = '';
+                MAPV.sel = it.key; MAPV.selIds = it.key; MAPV.selIdx = 0; MAPV.infoText = ''; MAPV.infoSig = '';
                 centerOnTile(it.x, it.y);
                 MAPV.dirty = true;
                 refreshInfo();
@@ -1342,13 +1811,23 @@
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, L.cw, L.ch);
 
-        // 1. 地图底色衬底与网格（受透明度影响）
+        // 1. 地图底色衬底与不可通行方块（先画底色和方块，再画网格线，让相邻不可通行格也有清晰分隔）
         ctx.save();
         ctx.globalAlpha = MAPV.opacity;
         ctx.fillStyle = COL_BG_TINT;
         ctx.fillRect(0, 0, L.cw, L.ch);
 
-        // 细白网格线
+        var mask = b.passMask, x, y, m, px, py;
+        ctx.fillStyle = COL_BLOCK;
+        for (y = ty0; y < ty1; y++) {
+            for (x = tx0; x < tx1; x++) {
+                if (mask[y * w + x] === 0) {
+                    ctx.fillRect(L.mx + x * s, L.my + y * s, s, s);
+                }
+            }
+        }
+
+        // 细白网格线（叠在底色和不可通行方块之上，还原 MTool 网格质感）
         ctx.strokeStyle = COL_GRID;
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -1364,26 +1843,20 @@
         }
         ctx.stroke();
 
-        // 2. 无法通行方块 + 方向通行边线（深藏青色）
-        var mask = b.passMask;
-        ctx.fillStyle = COL_BLOCK;
+        // 2. 方向通行边线（单向/薄墙深藏青色边框）
         ctx.strokeStyle = COL_WALL;
-        var wallW = Math.max(1.5, Math.min(3, s * 0.14));
-        ctx.lineWidth = wallW;
+        ctx.lineWidth = Math.max(1.5, Math.min(2.6, s * 0.13));
         ctx.beginPath();
-        for (var y = ty0; y < ty1; y++) {
-            for (var x = tx0; x < tx1; x++) {
-                var m = mask[y * w + x];
-                var px = L.mx + x * s, py = L.my + y * s;
-                if (m === 0) {
-                    ctx.fillRect(px, py, s + 0.25, s + 0.25);
-                } else {
-                    // bit0=下(2), bit1=左(4), bit2=右(6), bit3=上(8)
-                    if (!(m & 1)) { ctx.moveTo(px, py + s); ctx.lineTo(px + s, py + s); }
-                    if (!(m & 2)) { ctx.moveTo(px, py); ctx.lineTo(px, py + s); }
-                    if (!(m & 4)) { ctx.moveTo(px + s, py); ctx.lineTo(px + s, py + s); }
-                    if (!(m & 8)) { ctx.moveTo(px, py); ctx.lineTo(px + s, py); }
-                }
+        for (y = ty0; y < ty1; y++) {
+            for (x = tx0; x < tx1; x++) {
+                m = mask[y * w + x];
+                if (m === 0) continue;
+                px = L.mx + x * s; py = L.my + y * s;
+                // bit0=下(2), bit1=左(4), bit2=右(6), bit3=上(8)
+                if (!(m & 1)) { ctx.moveTo(px, py + s); ctx.lineTo(px + s, py + s); }
+                if (!(m & 2)) { ctx.moveTo(px, py); ctx.lineTo(px, py + s); }
+                if (!(m & 4)) { ctx.moveTo(px + s, py); ctx.lineTo(px + s, py + s); }
+                if (!(m & 8)) { ctx.moveTo(px, py); ctx.lineTo(px + s, py); }
             }
         }
         ctx.stroke();
@@ -1403,21 +1876,25 @@
             var he = list[i];
             if (he.x < tx0 || he.x >= tx1 || he.y < ty0 || he.y >= ty1) continue;
             ctx.save();
-            ctx.globalAlpha = he.active ? 0.92 : 0.45;
+            ctx.globalAlpha = he.active ? 0.92 : 0.65;
             ctx.fillStyle = COL_HID;
             ctx.fillRect(L.mx + he.x * s, L.my + he.y * s, s, s);
             ctx.restore();
         }
 
-        // 4. 玩家当前位置（绿色方块，始终不透明）
+        // 4. 玩家当前位置（MTool 风格：亮绿边框 + 半透明绿心）
         var plx = $gamePlayer.x, ply = $gamePlayer.y;
-        ctx.fillStyle = COL_PLAYER;
-        ctx.fillRect(L.mx + plx * s, L.my + ply * s, s, s);
+        var pbx = L.mx + plx * s, pby = L.my + ply * s;
+        ctx.fillStyle = COL_PLAYER_FILL;
+        ctx.fillRect(pbx, pby, s, s);
+        ctx.strokeStyle = COL_PLAYER;
+        ctx.lineWidth = Math.max(1.8, Math.min(2.6, s * 0.14));
+        ctx.strokeRect(pbx + 1, pby + 1, Math.max(1, s - 2), Math.max(1, s - 2));
 
-        // 5. 事件圆标 + 事件 ID 数字（普通事件=浅灰圆，传送点=浅灰圆+紫圈）
-        var r = Math.max(4, Math.min(s * 0.46, 13));
+        // 5. 事件圆标 + 事件 ID 数字（全不透明清晰显示；普通事件=浅灰圆，传送点=浅灰圆+紫圈）
+        var r = Math.max(4, Math.min(s * 0.43, 12.5));
         var showId = s >= 10;
-        var fs = Math.max(7, Math.floor(r * 1.12));
+        var fs = Math.max(7, Math.floor(r * 1.18));
         ctx.font = 'bold ' + fs + 'px "Microsoft YaHei",Arial,sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -1430,26 +1907,19 @@
                 if (rx + 1 < tx0 || rx > tx1 || ry + 1 < ty0 || ry > ty1) continue;
                 var cx = L.mx + (rx + 0.5) * s;
                 var cy = L.my + (ry + 0.5) * s;
-                ctx.save();
-                ctx.globalAlpha = it.active ? 1 : 0.6;
                 ctx.beginPath();
                 ctx.arc(cx, cy, r, 0, Math.PI * 2);
-                ctx.fillStyle = COL_EV_BG;
+                ctx.fillStyle = it.active ? COL_EV_BG : COL_EV_INACT;
                 ctx.fill();
                 if (cls === 'tp') {
-                    ctx.lineWidth = Math.max(1.5, Math.min(2.6, s * 0.14));
+                    ctx.lineWidth = Math.max(1.6, Math.min(2.4, s * 0.13));
                     ctx.strokeStyle = COL_TP_RING;
-                    ctx.stroke();
-                } else {
-                    ctx.lineWidth = 0.8;
-                    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
                     ctx.stroke();
                 }
                 if (showId) {
                     ctx.fillStyle = COL_EV_TXT;
-                    ctx.fillText(String(it.id), cx, cy + 0.5, r * 1.85);
+                    ctx.fillText(String(it.id), cx, cy + 0.5, r * 1.82);
                 }
-                ctx.restore();
             }
         });
         ctx.textAlign = 'left';
